@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 - 2026-12-22
+
+- Continue an event on the new object after `instance_change` and keep functions declared in events callable (#956).
+- Run modern script startup code and global pragmas before the first room. Improve constructor statics, nullish assignments and number formatting.
+- Support more GameMaker functions, including `string_count`, `array_set`, `point_in_rectangle`, `object_get_name` and `sprite_exists`.
+- Compile longer GML expressions without exhausting the Python stack. Report malformed numeric literals that could previously stall conversion.
+- Consolidate GML translation and resource discovery, and update the pinned Pillow, certifi and setuptools dependencies.
+
 ## 1.1.0 - 2026-10-13
 
 - Make converted games play like GameMaker: GameMaker's step order, depth-ordered drawing, mask-based collisions with both instances getting the event, tilemap collisions, views, the GUI layer and baked bitmap fonts (#953).

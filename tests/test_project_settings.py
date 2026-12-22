@@ -20,6 +20,7 @@ from src.conversion.project_settings import (
     ProjectOperationResult,
     ProjectSettingsConverter,
 )
+from tests.converter_test_support import ProjectDirectoryCase, diagnostics_for
 
 SAMPLE_YYP = """\
 {
@@ -41,30 +42,19 @@ config/icon="res://old_icon.png"
 """
 
 
-class TestGetGmProjectName(unittest.TestCase):
+class TestGetGmProjectName(ProjectDirectoryCase):
     """Test ProjectSettingsConverter.get_gm_project_name()."""
 
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         # Write a fake .yyp file
         self.yyp_path = os.path.join(self.gm_dir, "TestProject.yyp")
         with open(self.yyp_path, "w", encoding="utf-8") as f:
             f.write(SAMPLE_YYP)
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self) -> ProjectSettingsConverter:
-        return ProjectSettingsConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(ProjectSettingsConverter)
 
     def test_returns_project_name(self) -> None:
         converter = self._make_converter()
@@ -78,15 +68,7 @@ class TestGetGmProjectName(unittest.TestCase):
         self.assertIsNone(name)
 
 
-class TestConvertAllOutcomeAccounting(unittest.TestCase):
-    def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
+class TestConvertAllOutcomeAccounting(ProjectDirectoryCase):
     def _make_converter(
         self,
         conversion_running: Callable[[], bool] | None = None,
@@ -273,13 +255,11 @@ class TestConvertAllOutcomeAccounting(unittest.TestCase):
         generate_buses.assert_not_called()
 
 
-class TestUpdateProjectName(unittest.TestCase):
+class TestUpdateProjectName(ProjectDirectoryCase):
     """Test ProjectSettingsConverter.update_project_name()."""
 
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         # .yyp in GM dir
         with open(os.path.join(self.gm_dir, "MyGame.yyp"), "w", encoding="utf-8") as f:
@@ -290,17 +270,8 @@ class TestUpdateProjectName(unittest.TestCase):
         with open(self.project_godot, "w", encoding="utf-8") as f:
             f.write(SAMPLE_PROJECT_GODOT)
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self) -> ProjectSettingsConverter:
-        return ProjectSettingsConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(ProjectSettingsConverter)
 
     def test_updates_name_in_project_godot(self) -> None:
         converter = self._make_converter()
@@ -382,28 +353,17 @@ class TestUpdateProjectName(unittest.TestCase):
         set_setting.assert_not_called()
 
 
-class TestReadAudioGroups(unittest.TestCase):
+class TestReadAudioGroups(ProjectDirectoryCase):
     """Test ProjectSettingsConverter.read_audio_groups()."""
 
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         with open(os.path.join(self.gm_dir, "Game.yyp"), "w", encoding="utf-8") as f:
             f.write(SAMPLE_YYP)
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self) -> ProjectSettingsConverter:
-        return ProjectSettingsConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(ProjectSettingsConverter)
 
     def test_reads_audio_groups(self) -> None:
         converter = self._make_converter()
@@ -420,16 +380,10 @@ class TestReadAudioGroups(unittest.TestCase):
         self.assertEqual(groups, [])
 
 
-class TestGenerateAudioBusLayout(unittest.TestCase):
+class TestGenerateAudioBusLayout(ProjectDirectoryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
+        super().setUp()
         self.yyp_path = os.path.join(self.gm_dir, "Game.yyp")
-        self.logs: list[str] = []
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _make_converter(self) -> ProjectSettingsConverter:
         return ProjectSettingsConverter(
@@ -495,11 +449,9 @@ class TestGenerateAudioBusLayout(unittest.TestCase):
         self.assertIn("disk full", result.reason)
 
 
-class TestUpdateProjectSettingsFromManifest(unittest.TestCase):
+class TestUpdateProjectSettingsFromManifest(ProjectDirectoryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         with open(os.path.join(self.gm_dir, "Game.yyp"), "w", encoding="utf-8") as f:
             f.write('{ "%Name": "Manifest Settings", "resourceType": "GMProject" }')
@@ -541,10 +493,6 @@ class TestUpdateProjectSettingsFromManifest(unittest.TestCase):
                 "[rendering]\n"
                 'renderer/rendering_method="gl_compatibility"\n'
             )
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _make_converter(self) -> ProjectSettingsConverter:
         return ProjectSettingsConverter(
@@ -829,17 +777,8 @@ class TestUpdateProjectSettingsFromManifest(unittest.TestCase):
         return match.group(1)
 
 
-class TestConvertIconFallback(unittest.TestCase):
+class TestConvertIconFallback(ProjectDirectoryCase):
     """Test that convert_icon falls back to other platforms when the selected platform has no icons."""
-
-    def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _make_converter(
         self,
@@ -918,11 +857,7 @@ class TestConvertIconFallback(unittest.TestCase):
 
         self.assertFalse(result)
         self.assertFalse(os.path.exists(os.path.join(self.godot_dir, "icon.png")))
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, "options/linux/icons")
         self.assertEqual(rejected[0].manifest_entry, "icon file")
@@ -954,11 +889,7 @@ class TestConvertIconFallback(unittest.TestCase):
 
         self.assertFalse(result)
         self.assertFalse(os.path.exists(os.path.join(self.godot_dir, "icon.png")))
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, "options/windows")
         self.assertEqual(rejected[0].manifest_entry, "icons directory")

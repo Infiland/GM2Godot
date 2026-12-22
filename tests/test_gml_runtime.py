@@ -28,12 +28,17 @@ def fnv1a32(value: str) -> int:
     return hash_value
 
 
+def _direct_call(expression: str) -> RuntimeValueParityCase:
+    """These calls gain only the runtime prefix. Their arguments must stay unchanged."""
+    return RuntimeValueParityCase(expression, "GMRuntime.gml_" + expression)
+
+
 RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
     RuntimeValueParityCase("undefined", "GMRuntime.gml_undefined()"),
     RuntimeValueParityCase("all", "GMRuntime.gml_instance_all()"),
     RuntimeValueParityCase("noone", "GMRuntime.gml_instance_noone()"),
-    RuntimeValueParityCase("with_targets(self)", "GMRuntime.gml_with_targets(self)"),
-    RuntimeValueParityCase("with_targets(other)", "GMRuntime.gml_with_targets(other)"),
+    _direct_call("with_targets(self)"),
+    _direct_call("with_targets(other)"),
     RuntimeValueParityCase("with_targets(all)", "GMRuntime.gml_with_targets(GMRuntime.gml_instance_all())"),
     RuntimeValueParityCase("with_targets(noone)", "GMRuntime.gml_with_targets(GMRuntime.gml_instance_noone())"),
     RuntimeValueParityCase(
@@ -47,11 +52,11 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
     RuntimeValueParityCase("pointer_null", "GMRuntime.gml_pointer_null()"),
     RuntimeValueParityCase("pointer_invalid", "GMRuntime.gml_pointer_invalid()"),
     RuntimeValueParityCase("typeof(undefined)", "GMRuntime.gml_typeof(GMRuntime.gml_undefined())"),
-    RuntimeValueParityCase("typeof(null)", "GMRuntime.gml_typeof(null)"),
-    RuntimeValueParityCase("typeof(true)", "GMRuntime.gml_typeof(true)"),
-    RuntimeValueParityCase("typeof(1)", "GMRuntime.gml_typeof(1)"),
-    RuntimeValueParityCase("typeof(1.5)", "GMRuntime.gml_typeof(1.5)"),
-    RuntimeValueParityCase("typeof([1])", "GMRuntime.gml_typeof([1])"),
+    _direct_call("typeof(null)"),
+    _direct_call("typeof(true)"),
+    _direct_call("typeof(1)"),
+    _direct_call("typeof(1.5)"),
+    _direct_call("typeof([1])"),
     RuntimeValueParityCase("typeof({a: 1})", 'GMRuntime.gml_typeof(GMRuntime.gml_struct({"a": 1}))'),
     RuntimeValueParityCase("typeof(pointer_null)", "GMRuntime.gml_typeof(GMRuntime.gml_pointer_null())"),
     RuntimeValueParityCase("string(undefined)", "GMRuntime.gml_string(GMRuntime.gml_undefined())"),
@@ -72,24 +77,24 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
     RuntimeValueParityCase('"alpha" < "beta"', 'GMRuntime.gml_lt("alpha", "beta")'),
     RuntimeValueParityCase("NaN < 1", "GMRuntime.gml_lt(NAN, 1)"),
     RuntimeValueParityCase("bool(pointer_null)", "GMRuntime.gml_bool(GMRuntime.gml_pointer_null())"),
-    RuntimeValueParityCase("bool(0.5)", "GMRuntime.gml_bool(0.5)"),
-    RuntimeValueParityCase("bool(0.50001)", "GMRuntime.gml_bool(0.50001)"),
+    _direct_call("bool(0.5)"),
+    _direct_call("bool(0.50001)"),
     RuntimeValueParityCase("is_bool(true)", "GMRuntime.is_bool(true)"),
-    RuntimeValueParityCase('string("abc")', 'GMRuntime.gml_string("abc")'),
+    _direct_call('string("abc")'),
     RuntimeValueParityCase(
         'string("Grüße")',
         r'GMRuntime.gml_string("Gr\u00fc\u00dfe")',
     ),
-    RuntimeValueParityCase('typeof("abc")', 'GMRuntime.gml_typeof("abc")'),
+    _direct_call('typeof("abc")'),
     RuntimeValueParityCase('is_string("abc")', 'GMRuntime.is_string("abc")'),
     RuntimeValueParityCase(
         'string_ord_at("é", 1)',
         r'GMRuntime.gml_string_ord_at("\u00e9", 1)',
     ),
-    RuntimeValueParityCase('string_hash_to_newline("a#b")', 'GMRuntime.gml_string_hash_to_newline("a#b")'),
-    RuntimeValueParityCase("real(score)", "GMRuntime.gml_real(score)"),
-    RuntimeValueParityCase("int64(score)", "GMRuntime.gml_int64(score)"),
-    RuntimeValueParityCase('int64("42")', 'GMRuntime.gml_int64("42")'),
+    _direct_call('string_hash_to_newline("a#b")'),
+    _direct_call("real(score)"),
+    _direct_call("int64(score)"),
+    _direct_call('int64("42")'),
     RuntimeValueParityCase("int64(pointer_null)", "GMRuntime.gml_int64(GMRuntime.gml_pointer_null())"),
     RuntimeValueParityCase("typeof(int64(score))", "GMRuntime.gml_typeof(GMRuntime.gml_int64(score))"),
     RuntimeValueParityCase("string(int64(score))", "GMRuntime.gml_string(GMRuntime.gml_int64(score))"),
@@ -114,7 +119,7 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
     RuntimeValueParityCase("is_struct(mystruct)", "GMRuntime.is_struct(mystruct)"),
     RuntimeValueParityCase("is_method(callback)", "GMRuntime.is_method(callback)"),
     RuntimeValueParityCase("is_callable(callback)", "GMRuntime.is_callable(callback)"),
-    RuntimeValueParityCase("method(player, callback)", "GMRuntime.gml_method(player, callback)"),
+    _direct_call("method(player, callback)"),
     RuntimeValueParityCase("method(undefined, callback)", "GMRuntime.gml_method(self, callback)"),
     RuntimeValueParityCase("typeof(method(player, callback))", "GMRuntime.gml_typeof(GMRuntime.gml_method(player, callback))"),
     RuntimeValueParityCase(
@@ -129,8 +134,8 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         "method_get_index(method(player, callback))",
         "GMRuntime.gml_method_get_index(GMRuntime.gml_method(player, callback))",
     ),
-    RuntimeValueParityCase("method_get_self(callback)", "GMRuntime.gml_method_get_self(callback)"),
-    RuntimeValueParityCase("method_get_index(callback)", "GMRuntime.gml_method_get_index(callback)"),
+    _direct_call("method_get_self(callback)"),
+    _direct_call("method_get_index(callback)"),
     RuntimeValueParityCase(
         "method(player, callback) == method(player, callback)",
         "GMRuntime.gml_eq(GMRuntime.gml_method(player, callback), GMRuntime.gml_method(player, callback))",
@@ -151,8 +156,8 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         "method_call(callback, [1, 2, 3], -1, -2)",
         "GMRuntime.gml_method_call(callback, [1, 2, 3], -1, -2, self, other)",
     ),
-    RuntimeValueParityCase('handle_parse("ref ds_list 1")', 'GMRuntime.gml_handle_parse("ref ds_list 1")'),
-    RuntimeValueParityCase('ref_create(self, "text")', 'GMRuntime.gml_ref_create(self, "text")'),
+    _direct_call('handle_parse("ref ds_list 1")'),
+    _direct_call('ref_create(self, "text")'),
     RuntimeValueParityCase(
         'handle_parse(string(ref_create(self, "text")))',
         'GMRuntime.gml_handle_parse(GMRuntime.gml_string(GMRuntime.gml_ref_create(self, "text")))',
@@ -161,14 +166,14 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         "struct_foreach(mystruct, callback)",
         "GMRuntime.gml_struct_foreach(mystruct, callback, self, other)",
     ),
-    RuntimeValueParityCase("static_get(counter)", "GMRuntime.gml_static_get(counter)"),
+    _direct_call("static_get(counter)"),
     RuntimeValueParityCase(
         "static_set(mystruct, static_get(counter))",
         "GMRuntime.gml_static_set(mystruct, GMRuntime.gml_static_get(counter))",
     ),
-    RuntimeValueParityCase("is_instanceof(mystruct, counter)", "GMRuntime.gml_is_instanceof(mystruct, counter)"),
-    RuntimeValueParityCase("instanceof(mystruct)", "GMRuntime.gml_instanceof(mystruct)"),
-    RuntimeValueParityCase('variable_get_hash("x")', 'GMRuntime.gml_variable_get_hash("x")'),
+    _direct_call("is_instanceof(mystruct, counter)"),
+    _direct_call("instanceof(mystruct)"),
+    _direct_call('variable_get_hash("x")'),
     RuntimeValueParityCase(
         'struct_get_from_hash(point, variable_get_hash("x"))',
         'GMRuntime.gml_struct_get_from_hash(point, GMRuntime.gml_variable_get_hash("x"))',
@@ -185,9 +190,9 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         'struct_remove_from_hash(point, variable_get_hash("x"))',
         'GMRuntime.gml_struct_remove_from_hash(point, GMRuntime.gml_variable_get_hash("x"))',
     ),
-    RuntimeValueParityCase("ptr(0)", "GMRuntime.gml_ptr(0)"),
+    _direct_call("ptr(0)"),
     RuntimeValueParityCase("typeof(ptr(0))", "GMRuntime.gml_typeof(GMRuntime.gml_ptr(0))"),
-    RuntimeValueParityCase('ptr("42")', 'GMRuntime.gml_ptr("42")'),
+    _direct_call('ptr("42")'),
     RuntimeValueParityCase('ptr(int64("42"))', 'GMRuntime.gml_ptr(GMRuntime.gml_int64("42"))'),
     RuntimeValueParityCase("is_ptr(ptr(0))", "GMRuntime.is_ptr(GMRuntime.gml_ptr(0))"),
     RuntimeValueParityCase("is_ptr(pointer_invalid)", "GMRuntime.is_ptr(GMRuntime.gml_pointer_invalid())"),
@@ -215,7 +220,7 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
     RuntimeValueParityCase("real(NaN)", "GMRuntime.gml_real(NAN)"),
     RuntimeValueParityCase("is_numeric(NaN)", "GMRuntime.is_numeric(NAN)"),
     RuntimeValueParityCase("is_real(NaN)", "GMRuntime.is_real(NAN)"),
-    RuntimeValueParityCase('real("0x00F")', 'GMRuntime.gml_real("0x00F")'),
+    _direct_call('real("0x00F")'),
     RuntimeValueParityCase(
         'real(handle_parse("ref ds_list 1"))',
         'GMRuntime.gml_real(GMRuntime.gml_handle_parse("ref ds_list 1"))',
@@ -239,65 +244,53 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         "GMRuntime.gml_int_div(GMRuntime.gml_int64(5), GMRuntime.gml_int64(2))",
     ),
     RuntimeValueParityCase("0 / 0", "GMRuntime.gml_div(0, 0)"),
-    RuntimeValueParityCase("sqrt(-1)", "GMRuntime.gml_sqrt(-1)"),
-    RuntimeValueParityCase("abs(-5)", "GMRuntime.gml_abs(-5)"),
-    RuntimeValueParityCase("sign(-5)", "GMRuntime.gml_sign(-5)"),
-    RuntimeValueParityCase("floor(1.75)", "GMRuntime.gml_floor(1.75)"),
-    RuntimeValueParityCase("ceil(1.25)", "GMRuntime.gml_ceil(1.25)"),
-    RuntimeValueParityCase("round(1.5)", "GMRuntime.gml_round(1.5)"),
-    RuntimeValueParityCase("frac(1.75)", "GMRuntime.gml_frac(1.75)"),
-    RuntimeValueParityCase("clamp(7, 0, 5)", "GMRuntime.gml_clamp(7, 0, 5)"),
-    RuntimeValueParityCase("lerp(10, 20, 0.25)", "GMRuntime.gml_lerp(10, 20, 0.25)"),
+    _direct_call("sqrt(-1)"),
+    _direct_call("abs(-5)"),
+    _direct_call("sign(-5)"),
+    _direct_call("floor(1.75)"),
+    _direct_call("ceil(1.25)"),
+    _direct_call("round(1.5)"),
+    _direct_call("frac(1.75)"),
+    _direct_call("clamp(7, 0, 5)"),
+    _direct_call("lerp(10, 20, 0.25)"),
     RuntimeValueParityCase("min(3, 1, 2)", "GMRuntime.gml_min([3, 1, 2])"),
     RuntimeValueParityCase("max(3, 1, 2)", "GMRuntime.gml_max([3, 1, 2])"),
-    RuntimeValueParityCase("dcos(180)", "GMRuntime.gml_dcos(180)"),
-    RuntimeValueParityCase("darctan2(1, 0)", "GMRuntime.gml_darctan2(1, 0)"),
-    RuntimeValueParityCase("point_direction(0, 0, 0, -10)", "GMRuntime.gml_point_direction(0, 0, 0, -10)"),
-    RuntimeValueParityCase("point_distance(0, 0, 3, 4)", "GMRuntime.gml_point_distance(0, 0, 3, 4)"),
-    RuntimeValueParityCase("lengthdir_x(8, 0)", "GMRuntime.gml_lengthdir_x(8, 0)"),
-    RuntimeValueParityCase("lengthdir_y(8, 90)", "GMRuntime.gml_lengthdir_y(8, 90)"),
-    RuntimeValueParityCase("angle_difference(10, 350)", "GMRuntime.gml_angle_difference(10, 350)"),
-    RuntimeValueParityCase("dot_product(1, 2, 3, 4)", "GMRuntime.gml_dot_product(1, 2, 3, 4)"),
-    RuntimeValueParityCase("random(10)", "GMRuntime.gml_random(10)"),
-    RuntimeValueParityCase("irandom_range(2, 5)", "GMRuntime.gml_irandom_range(2, 5)"),
+    _direct_call("dcos(180)"),
+    _direct_call("darctan2(1, 0)"),
+    _direct_call("point_direction(0, 0, 0, -10)"),
+    _direct_call("point_distance(0, 0, 3, 4)"),
+    _direct_call("lengthdir_x(8, 0)"),
+    _direct_call("lengthdir_y(8, 90)"),
+    _direct_call("angle_difference(10, 350)"),
+    _direct_call("dot_product(1, 2, 3, 4)"),
+    _direct_call("random(10)"),
+    _direct_call("irandom_range(2, 5)"),
     RuntimeValueParityCase("choose(1, 2, 3)", "GMRuntime.gml_choose([1, 2, 3])"),
-    RuntimeValueParityCase("random_set_seed(123)", "GMRuntime.gml_random_set_seed(123)"),
-    RuntimeValueParityCase("random_get_seed()", "GMRuntime.gml_random_get_seed()"),
+    _direct_call("random_set_seed(123)"),
+    _direct_call("random_get_seed()"),
     RuntimeValueParityCase("working_directory", 'GMRuntime.gml_builtin_global("working_directory")'),
     RuntimeValueParityCase("program_directory", 'GMRuntime.gml_builtin_global("program_directory")'),
     RuntimeValueParityCase("temp_directory", 'GMRuntime.gml_builtin_global("temp_directory")'),
-    RuntimeValueParityCase("file_exists('save.txt')", "GMRuntime.gml_file_exists('save.txt')"),
-    RuntimeValueParityCase(
-        "file_text_open_read('save.txt')",
-        "GMRuntime.gml_file_text_open_read('save.txt')",
-    ),
-    RuntimeValueParityCase(
-        "file_text_write_string(f, 'ok')",
-        "GMRuntime.gml_file_text_write_string(f, 'ok')",
-    ),
-    RuntimeValueParityCase(
-        "ini_read_string('audio', 'device', 'default')",
-        "GMRuntime.gml_ini_read_string('audio', 'device', 'default')",
-    ),
-    RuntimeValueParityCase("json_encode(data)", "GMRuntime.gml_json_encode(data)"),
-    RuntimeValueParityCase("json_decode(payload)", "GMRuntime.gml_json_decode(payload)"),
+    _direct_call("file_exists('save.txt')"),
+    _direct_call("file_text_open_read('save.txt')"),
+    _direct_call("file_text_write_string(f, 'ok')"),
+    _direct_call("ini_read_string('audio', 'device', 'default')"),
+    _direct_call("json_encode(data)"),
+    _direct_call("json_decode(payload)"),
     RuntimeValueParityCase("ds_exists(list, ds_type_list)", "GMRuntime.gml_ds_exists(list, 2)"),
     RuntimeValueParityCase("buffer_create(16, buffer_grow, 4)", "GMRuntime.gml_buffer_create(16, 1, 4)"),
     RuntimeValueParityCase("buffer_sizeof(buffer_u16)", "GMRuntime.gml_buffer_sizeof(3)"),
     RuntimeValueParityCase("buffer_write(buf, buffer_u8, 7)", "GMRuntime.gml_buffer_write(buf, 1, 7)"),
     RuntimeValueParityCase("buffer_read(buf, buffer_s16)", "GMRuntime.gml_buffer_read(buf, 4)"),
     RuntimeValueParityCase("buffer_seek(buf, buffer_seek_start, 0)", "GMRuntime.gml_buffer_seek(buf, 0, 0)"),
-    RuntimeValueParityCase("buffer_tell(buf)", "GMRuntime.gml_buffer_tell(buf)"),
-    RuntimeValueParityCase("buffer_exists(buf)", "GMRuntime.gml_buffer_exists(buf)"),
-    RuntimeValueParityCase("buffer_base64_encode(buf, 0, 4)", "GMRuntime.gml_buffer_base64_encode(buf, 0, 4)"),
-    RuntimeValueParityCase("buffer_md5(buf, 0, 4)", "GMRuntime.gml_buffer_md5(buf, 0, 4)"),
+    _direct_call("buffer_tell(buf)"),
+    _direct_call("buffer_exists(buf)"),
+    _direct_call("buffer_base64_encode(buf, 0, 4)"),
+    _direct_call("buffer_md5(buf, 0, 4)"),
     RuntimeValueParityCase("file_bin_open('data.bin', fa_readwrite)", "GMRuntime.gml_file_bin_open('data.bin', 2)"),
-    RuntimeValueParityCase("http_get(url)", "GMRuntime.gml_http_get(url)"),
-    RuntimeValueParityCase("http_post_string(url, body)", "GMRuntime.gml_http_post_string(url, body)"),
-    RuntimeValueParityCase(
-        "http_request(url, 'PUT', ['X-Test: 1'], body)",
-        "GMRuntime.gml_http_request(url, 'PUT', ['X-Test: 1'], body)",
-    ),
+    _direct_call("http_get(url)"),
+    _direct_call("http_post_string(url, body)"),
+    _direct_call("http_request(url, 'PUT', ['X-Test: 1'], body)"),
     RuntimeValueParityCase("network_socket_tcp", "0"),
     RuntimeValueParityCase("network_type_data", "3"),
     RuntimeValueParityCase("network_create_socket(network_socket_tcp)", "GMRuntime.gml_network_create_socket(0)"),
@@ -305,24 +298,15 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         "network_create_server(network_socket_tcp, 6502, 4)",
         "GMRuntime.gml_network_create_server(0, 6502, 4)",
     ),
-    RuntimeValueParityCase(
-        "network_connect(sock, '127.0.0.1', 6502)",
-        "GMRuntime.gml_network_connect(sock, '127.0.0.1', 6502)",
-    ),
-    RuntimeValueParityCase("network_send_raw(sock, buf, 4)", "GMRuntime.gml_network_send_raw(sock, buf, 4)"),
-    RuntimeValueParityCase(
-        "network_send_broadcast(sock, 6502, buf, 4)",
-        "GMRuntime.gml_network_send_broadcast(sock, 6502, buf, 4)",
-    ),
-    RuntimeValueParityCase(
-        "network_send_udp_raw(sock, '127.0.0.1', 6502, buf, 4)",
-        "GMRuntime.gml_network_send_udp_raw(sock, '127.0.0.1', 6502, buf, 4)",
-    ),
-    RuntimeValueParityCase("network_destroy(sock)", "GMRuntime.gml_network_destroy(sock)"),
+    _direct_call("network_connect(sock, '127.0.0.1', 6502)"),
+    _direct_call("network_send_raw(sock, buf, 4)"),
+    _direct_call("network_send_broadcast(sock, 6502, buf, 4)"),
+    _direct_call("network_send_udp_raw(sock, '127.0.0.1', 6502, buf, 4)"),
+    _direct_call("network_destroy(sock)"),
     RuntimeValueParityCase("bm_add", "1"),
     RuntimeValueParityCase("cull_clockwise", "1"),
     RuntimeValueParityCase("gpu_set_blendmode(bm_add)", "GMRuntime.gml_gpu_set_blendmode(1)"),
-    RuntimeValueParityCase("gpu_get_blendmode()", "GMRuntime.gml_gpu_get_blendmode()"),
+    _direct_call("gpu_get_blendmode()"),
     RuntimeValueParityCase("draw_set_blend_mode(bm_subtract)", "GMRuntime.gml_draw_set_blend_mode(3)"),
     RuntimeValueParityCase("bm_max", "2"),
     RuntimeValueParityCase("bm_min", "4"),
@@ -331,112 +315,97 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         "draw_circle_color(4, 5, 8, c_white, c_black, false)",
         "GMRuntime.gml_draw_circle_color(4, 5, 8, 0xffffff, 0x000000, false)",
     ),
-    RuntimeValueParityCase("gpu_set_texfilter(true)", "GMRuntime.gml_gpu_set_texfilter(true)"),
-    RuntimeValueParityCase("texture_set_repeat(false)", "GMRuntime.gml_texture_set_repeat(false)"),
-    RuntimeValueParityCase(
-        "gpu_set_colorwriteenable(true, false, true, true)",
-        "GMRuntime.gml_gpu_set_colorwriteenable(true, false, true, true)",
-    ),
+    _direct_call("gpu_set_texfilter(true)"),
+    _direct_call("texture_set_repeat(false)"),
+    _direct_call("gpu_set_colorwriteenable(true, false, true, true)"),
     RuntimeValueParityCase("gpu_set_cullmode(cull_clockwise)", "GMRuntime.gml_gpu_set_cullmode(1)"),
-    RuntimeValueParityCase("gpu_set_alphatestref(128)", "GMRuntime.gml_gpu_set_alphatestref(128)"),
-    RuntimeValueParityCase("surface_get_texture(surf)", "GMRuntime.gml_surface_get_texture(surf)"),
-    RuntimeValueParityCase("texture_get_width(tex)", "GMRuntime.gml_texture_get_width(tex)"),
+    _direct_call("gpu_set_alphatestref(128)"),
+    _direct_call("surface_get_texture(surf)"),
+    _direct_call("texture_get_width(tex)"),
     RuntimeValueParityCase("sprite_get_width(spr_player)", 'GMRuntime.gml_sprite_get_width(GMRuntime.gml_asset_get_index("spr_player"))'),
     RuntimeValueParityCase("sprite_get_height(spr_player)", 'GMRuntime.gml_sprite_get_height(GMRuntime.gml_asset_get_index("spr_player"))'),
     RuntimeValueParityCase("sprite_set_offset(spr_player, 4, 5)", 'GMRuntime.gml_sprite_set_offset(GMRuntime.gml_asset_get_index("spr_player"), 4, 5)'),
     RuntimeValueParityCase("sprite_delete(spr_player)", 'GMRuntime.gml_sprite_delete(GMRuntime.gml_asset_get_index("spr_player"))'),
     RuntimeValueParityCase("sprite_get_uvs(spr_player, 0)", 'GMRuntime.gml_sprite_get_uvs(GMRuntime.gml_asset_get_index("spr_player"), 0)'),
-    RuntimeValueParityCase("texture_get_texel_width(tex)", "GMRuntime.gml_texture_get_texel_width(tex)"),
-    RuntimeValueParityCase("texture_get_texel_height(tex)", "GMRuntime.gml_texture_get_texel_height(tex)"),
-    RuntimeValueParityCase("texture_get_uvs(tex)", "GMRuntime.gml_texture_get_uvs(tex)"),
-    RuntimeValueParityCase("texture_is_ready(tex)", "GMRuntime.gml_texture_is_ready(tex)"),
-    RuntimeValueParityCase("texture_prefetch(tex)", "GMRuntime.gml_texture_prefetch(tex)"),
-    RuntimeValueParityCase("texture_flush(tex)", "GMRuntime.gml_texture_flush(tex)"),
+    _direct_call("texture_get_texel_width(tex)"),
+    _direct_call("texture_get_texel_height(tex)"),
+    _direct_call("texture_get_uvs(tex)"),
+    _direct_call("texture_is_ready(tex)"),
+    _direct_call("texture_prefetch(tex)"),
+    _direct_call("texture_flush(tex)"),
     RuntimeValueParityCase("sprite_prefetch(spr_player)", 'GMRuntime.gml_sprite_prefetch(GMRuntime.gml_asset_get_index("spr_player"))'),
     RuntimeValueParityCase("sprite_flush(spr_player)", 'GMRuntime.gml_sprite_flush(GMRuntime.gml_asset_get_index("spr_player"))'),
-    RuntimeValueParityCase("draw_texture_flush()", "GMRuntime.gml_draw_texture_flush()"),
-    RuntimeValueParityCase("draw_flush()", "GMRuntime.gml_draw_flush()"),
-    RuntimeValueParityCase("texture_global_scale(2)", "GMRuntime.gml_texture_global_scale(2)"),
-    RuntimeValueParityCase("texture_debug_messages(true)", "GMRuntime.gml_texture_debug_messages(true)"),
+    _direct_call("draw_texture_flush()"),
+    _direct_call("draw_flush()"),
+    _direct_call("texture_global_scale(2)"),
+    _direct_call("texture_debug_messages(true)"),
     RuntimeValueParityCase(
         "texturegroup_set_mode(true, false, spr_player)",
         'GMRuntime.gml_texturegroup_set_mode(true, false, GMRuntime.gml_asset_get_index("spr_player"))',
     ),
-    RuntimeValueParityCase("texturegroup_load('Characters')", "GMRuntime.gml_texturegroup_load('Characters')"),
-    RuntimeValueParityCase("texturegroup_unload('Characters')", "GMRuntime.gml_texturegroup_unload('Characters')"),
-    RuntimeValueParityCase("texturegroup_get_status('Characters')", "GMRuntime.gml_texturegroup_get_status('Characters')"),
-    RuntimeValueParityCase("texturegroup_get_names()", "GMRuntime.gml_texturegroup_get_names()"),
-    RuntimeValueParityCase("texturegroup_get_sprites('Characters')", "GMRuntime.gml_texturegroup_get_sprites('Characters')"),
-    RuntimeValueParityCase("texturegroup_get_fonts('Characters')", "GMRuntime.gml_texturegroup_get_fonts('Characters')"),
-    RuntimeValueParityCase("texturegroup_get_tilesets('Characters')", "GMRuntime.gml_texturegroup_get_tilesets('Characters')"),
-    RuntimeValueParityCase("texturegroup_get_textures('Characters')", "GMRuntime.gml_texturegroup_get_textures('Characters')"),
+    _direct_call("texturegroup_load('Characters')"),
+    _direct_call("texturegroup_unload('Characters')"),
+    _direct_call("texturegroup_get_status('Characters')"),
+    _direct_call("texturegroup_get_names()"),
+    _direct_call("texturegroup_get_sprites('Characters')"),
+    _direct_call("texturegroup_get_fonts('Characters')"),
+    _direct_call("texturegroup_get_tilesets('Characters')"),
+    _direct_call("texturegroup_get_textures('Characters')"),
     RuntimeValueParityCase("texturegroup_status_fetched", "3"),
     RuntimeValueParityCase("video_status_playing", "2"),
     RuntimeValueParityCase("video_format_rgba", "0"),
     RuntimeValueParityCase("shader_set(shd_wave)", 'GMRuntime.gml_shader_set(GMRuntime.gml_asset_get_index("shd_wave"))'),
-    RuntimeValueParityCase("shader_reset()", "GMRuntime.gml_shader_reset()"),
+    _direct_call("shader_reset()"),
     RuntimeValueParityCase(
         "shader_get_uniform(shd_wave, 'amount')",
         'GMRuntime.gml_shader_get_uniform(GMRuntime.gml_asset_get_index("shd_wave"), \'amount\')',
     ),
-    RuntimeValueParityCase("shader_set_uniform_f(u, 1, 2, 3, 4)", "GMRuntime.gml_shader_set_uniform_f(u, 1, 2, 3, 4)"),
-    RuntimeValueParityCase("shader_set_uniform_i(u, 1)", "GMRuntime.gml_shader_set_uniform_i(u, 1)"),
-    RuntimeValueParityCase("shader_set_uniform_matrix(u)", "GMRuntime.gml_shader_set_uniform_matrix(u)"),
-    RuntimeValueParityCase("texture_set_stage(u, tex)", "GMRuntime.gml_texture_set_stage(u, tex)"),
-    RuntimeValueParityCase("part_system_create()", "GMRuntime.gml_part_system_create()"),
-    RuntimeValueParityCase("part_system_create_layer('Effects', true)", "GMRuntime.gml_part_system_create_layer('Effects', true)"),
-    RuntimeValueParityCase("part_system_get_layer(ps)", "GMRuntime.gml_part_system_get_layer(ps)"),
-    RuntimeValueParityCase("part_system_layer(ps, 'Other')", "GMRuntime.gml_part_system_layer(ps, 'Other')"),
-    RuntimeValueParityCase("part_system_depth(ps, -1000)", "GMRuntime.gml_part_system_depth(ps, -1000)"),
-    RuntimeValueParityCase("part_system_position(ps, 20, 30)", "GMRuntime.gml_part_system_position(ps, 20, 30)"),
-    RuntimeValueParityCase("part_system_exists(ps)", "GMRuntime.gml_part_system_exists(ps)"),
-    RuntimeValueParityCase("part_type_create()", "GMRuntime.gml_part_type_create()"),
+    _direct_call("shader_set_uniform_f(u, 1, 2, 3, 4)"),
+    _direct_call("shader_set_uniform_i(u, 1)"),
+    _direct_call("shader_set_uniform_matrix(u)"),
+    _direct_call("texture_set_stage(u, tex)"),
+    _direct_call("part_system_create()"),
+    _direct_call("part_system_create_layer('Effects', true)"),
+    _direct_call("part_system_get_layer(ps)"),
+    _direct_call("part_system_layer(ps, 'Other')"),
+    _direct_call("part_system_depth(ps, -1000)"),
+    _direct_call("part_system_position(ps, 20, 30)"),
+    _direct_call("part_system_exists(ps)"),
+    _direct_call("part_type_create()"),
     RuntimeValueParityCase("part_type_shape(pt, pt_shape_flare)", 'GMRuntime.gml_part_type_shape(pt, "flare")'),
-    RuntimeValueParityCase("part_type_size(pt, 1, 2, 0.1, 0)", "GMRuntime.gml_part_type_size(pt, 1, 2, 0.1, 0)"),
-    RuntimeValueParityCase("part_type_scale(pt, 2, 1)", "GMRuntime.gml_part_type_scale(pt, 2, 1)"),
-    RuntimeValueParityCase("part_type_life(pt, 30, 60)", "GMRuntime.gml_part_type_life(pt, 30, 60)"),
-    RuntimeValueParityCase("part_type_speed(pt, 0.5, 2, 0, 0)", "GMRuntime.gml_part_type_speed(pt, 0.5, 2, 0, 0)"),
-    RuntimeValueParityCase("part_type_direction(pt, 0, 359, 0, 10)", "GMRuntime.gml_part_type_direction(pt, 0, 359, 0, 10)"),
-    RuntimeValueParityCase("part_type_gravity(pt, 0.25, 270)", "GMRuntime.gml_part_type_gravity(pt, 0.25, 270)"),
-    RuntimeValueParityCase(
-        "part_type_orientation(pt, 0, 90, 0, 0, true)",
-        "GMRuntime.gml_part_type_orientation(pt, 0, 90, 0, 0, true)",
-    ),
+    _direct_call("part_type_size(pt, 1, 2, 0.1, 0)"),
+    _direct_call("part_type_scale(pt, 2, 1)"),
+    _direct_call("part_type_life(pt, 30, 60)"),
+    _direct_call("part_type_speed(pt, 0.5, 2, 0, 0)"),
+    _direct_call("part_type_direction(pt, 0, 359, 0, 10)"),
+    _direct_call("part_type_gravity(pt, 0.25, 270)"),
+    _direct_call("part_type_orientation(pt, 0, 90, 0, 0, true)"),
     RuntimeValueParityCase(
         "part_type_colour3(pt, c_red, c_white, c_yellow)",
         "GMRuntime.gml_part_type_colour3(pt, 0x0000ff, 0xffffff, 0x00ffff)",
     ),
-    RuntimeValueParityCase("part_type_alpha3(pt, 1, 0.5, 0)", "GMRuntime.gml_part_type_alpha3(pt, 1, 0.5, 0)"),
-    RuntimeValueParityCase("part_type_blend(pt, true)", "GMRuntime.gml_part_type_blend(pt, true)"),
-    RuntimeValueParityCase("part_emitter_create(ps)", "GMRuntime.gml_part_emitter_create(ps)"),
+    _direct_call("part_type_alpha3(pt, 1, 0.5, 0)"),
+    _direct_call("part_type_blend(pt, true)"),
+    _direct_call("part_emitter_create(ps)"),
     RuntimeValueParityCase(
         "part_emitter_region(ps, pe, -10, 10, -5, 5, ps_shape_ellipse, ps_distr_linear)",
         'GMRuntime.gml_part_emitter_region(ps, pe, -10, 10, -5, 5, "ellipse", "linear")',
     ),
-    RuntimeValueParityCase("part_emitter_relative(ps, pe, false)", "GMRuntime.gml_part_emitter_relative(ps, pe, false)"),
+    _direct_call("part_emitter_relative(ps, pe, false)"),
     RuntimeValueParityCase(
         "part_particles_create(ps, x, y, pt, 3)",
         "GMRuntime.gml_part_particles_create(ps, position.x, position.y, pt, 3)",
     ),
-    RuntimeValueParityCase("part_emitter_burst(ps, pe, pt, 4)", "GMRuntime.gml_part_emitter_burst(ps, pe, pt, 4)"),
-    RuntimeValueParityCase("part_emitter_stream(ps, pe, pt, 1)", "GMRuntime.gml_part_emitter_stream(ps, pe, pt, 1)"),
-    RuntimeValueParityCase("part_particles_count(ps)", "GMRuntime.gml_part_particles_count(ps)"),
-    RuntimeValueParityCase("physics_world_create(0.1)", "GMRuntime.gml_physics_world_create(0.1)"),
-    RuntimeValueParityCase("physics_world_gravity(0, 9.8)", "GMRuntime.gml_physics_world_gravity(0, 9.8)"),
-    RuntimeValueParityCase("physics_fixture_create()", "GMRuntime.gml_physics_fixture_create()"),
-    RuntimeValueParityCase(
-        "physics_fixture_set_box_shape(fix, 8, 4)",
-        "GMRuntime.gml_physics_fixture_set_box_shape(fix, 8, 4)",
-    ),
-    RuntimeValueParityCase(
-        "physics_fixture_set_linear_damping(fix, 0.3)",
-        "GMRuntime.gml_physics_fixture_set_linear_damping(fix, 0.3)",
-    ),
-    RuntimeValueParityCase(
-        "physics_fixture_set_angular_damping(fix, 0.4)",
-        "GMRuntime.gml_physics_fixture_set_angular_damping(fix, 0.4)",
-    ),
-    RuntimeValueParityCase("physics_fixture_bind(fix, id)", "GMRuntime.gml_physics_fixture_bind(fix, id)"),
+    _direct_call("part_emitter_burst(ps, pe, pt, 4)"),
+    _direct_call("part_emitter_stream(ps, pe, pt, 1)"),
+    _direct_call("part_particles_count(ps)"),
+    _direct_call("physics_world_create(0.1)"),
+    _direct_call("physics_world_gravity(0, 9.8)"),
+    _direct_call("physics_fixture_create()"),
+    _direct_call("physics_fixture_set_box_shape(fix, 8, 4)"),
+    _direct_call("physics_fixture_set_linear_damping(fix, 0.3)"),
+    _direct_call("physics_fixture_set_angular_damping(fix, 0.4)"),
+    _direct_call("physics_fixture_bind(fix, id)"),
     RuntimeValueParityCase(
         "physics_apply_force(0, 0, 2, 0)",
         "GMRuntime.gml_physics_apply_force(0, 0, 2, 0, self)",
@@ -455,16 +424,16 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
     ),
     RuntimeValueParityCase("physics_joint_get_value(joint, phy_joint_length)", 'GMRuntime.gml_physics_joint_get_value(joint, "length")'),
     RuntimeValueParityCase("physics_joint_set_value(joint, phy_joint_length, 32)", 'GMRuntime.gml_physics_joint_set_value(joint, "length", 32)'),
-    RuntimeValueParityCase("physics_joint_enable_motor(joint, true)", "GMRuntime.gml_physics_joint_enable_motor(joint, true)"),
+    _direct_call("physics_joint_enable_motor(joint, true)"),
     RuntimeValueParityCase("physics_mass_properties(2, 0, 0, 1)", "GMRuntime.gml_physics_mass_properties(2, 0, 0, 1, self)"),
-    RuntimeValueParityCase("physics_joint_delete(joint)", "GMRuntime.gml_physics_joint_delete(joint)"),
+    _direct_call("physics_joint_delete(joint)"),
     RuntimeValueParityCase(
         "script_execute(scr_add, 1, 2)",
         'GMRuntime.gml_script_execute(GMRuntime.gml_asset_get_index("scr_add"), [1, 2], self, other)',
     ),
     RuntimeValueParityCase("script_exists(scr_add)", 'GMRuntime.gml_script_exists(GMRuntime.gml_asset_get_index("scr_add"))'),
     RuntimeValueParityCase("script_get_name(scr_add)", 'GMRuntime.gml_script_get_name(GMRuntime.gml_asset_get_index("scr_add"))'),
-    RuntimeValueParityCase("global_function('scr_add')", "GMRuntime.gml_global_function('scr_add')"),
+    _direct_call("global_function('scr_add')"),
     RuntimeValueParityCase(
         "script_get_callable(scr_add) == global_function('scr_add')",
         'GMRuntime.gml_eq(GMRuntime.gml_script_get_callable(GMRuntime.gml_asset_get_index("scr_add")), GMRuntime.gml_global_function(\'scr_add\'))',
@@ -492,31 +461,31 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
     RuntimeValueParityCase("current_minute", 'GMRuntime.gml_builtin_global("current_minute")'),
     RuntimeValueParityCase("current_second", 'GMRuntime.gml_builtin_global("current_second")'),
     RuntimeValueParityCase("room_goto(r_next)", 'GMRuntime.gml_room_goto(GMRuntime.gml_asset_get_index("r_next"))'),
-    RuntimeValueParityCase("room_goto_next()", "GMRuntime.gml_room_goto_next()"),
-    RuntimeValueParityCase("room_goto_previous()", "GMRuntime.gml_room_goto_previous()"),
-    RuntimeValueParityCase("room_restart()", "GMRuntime.gml_room_restart()"),
+    _direct_call("room_goto_next()"),
+    _direct_call("room_goto_previous()"),
+    _direct_call("room_restart()"),
     RuntimeValueParityCase("game_set_speed(60, gamespeed_fps)", "GMRuntime.gml_game_set_speed(60, 0)"),
     RuntimeValueParityCase("room_speed", 'GMRuntime.gml_builtin_global("room_speed")'),
-    RuntimeValueParityCase("game_restart()", "GMRuntime.gml_game_restart()"),
-    RuntimeValueParityCase("game_end()", "GMRuntime.gml_game_end()"),
+    _direct_call("game_restart()"),
+    _direct_call("game_end()"),
     RuntimeValueParityCase("room_exists(r_next)", 'GMRuntime.gml_room_exists(GMRuntime.gml_asset_get_index("r_next"))'),
     RuntimeValueParityCase("room_get_name(r_next)", 'GMRuntime.gml_room_get_name(GMRuntime.gml_asset_get_index("r_next"))'),
     RuntimeValueParityCase("room_get_info(r_next)", 'GMRuntime.gml_room_get_info(GMRuntime.gml_asset_get_index("r_next"))'),
-    RuntimeValueParityCase('layer_get_id("Instances")', 'GMRuntime.gml_layer_get_id("Instances")'),
-    RuntimeValueParityCase("layer_exists(layer_id)", "GMRuntime.gml_layer_exists(layer_id)"),
-    RuntimeValueParityCase("layer_get_name(layer_id)", "GMRuntime.gml_layer_get_name(layer_id)"),
-    RuntimeValueParityCase("layer_get_all()", "GMRuntime.gml_layer_get_all()"),
-    RuntimeValueParityCase("layer_get_depth(layer_id)", "GMRuntime.gml_layer_get_depth(layer_id)"),
-    RuntimeValueParityCase("layer_depth(layer_id, 50)", "GMRuntime.gml_layer_depth(layer_id, 50)"),
-    RuntimeValueParityCase("layer_get_id_at_depth(50)", "GMRuntime.gml_layer_get_id_at_depth(50)"),
-    RuntimeValueParityCase('layer_create(25, "Effects")', 'GMRuntime.gml_layer_create(25, "Effects")'),
-    RuntimeValueParityCase("layer_add_instance(layer_id, id)", "GMRuntime.gml_layer_add_instance(layer_id, id)"),
-    RuntimeValueParityCase("layer_get_all_elements(layer_id)", "GMRuntime.gml_layer_get_all_elements(layer_id)"),
-    RuntimeValueParityCase("layer_get_element_type(element)", "GMRuntime.gml_layer_get_element_type(element)"),
-    RuntimeValueParityCase("layer_background_get_id(layer_id)", "GMRuntime.gml_layer_background_get_id(layer_id)"),
-    RuntimeValueParityCase("layer_background_alpha(bg, 0.25)", "GMRuntime.gml_layer_background_alpha(bg, 0.25)"),
-    RuntimeValueParityCase("layer_background_blend(bg, 255)", "GMRuntime.gml_layer_background_blend(bg, 255)"),
-    RuntimeValueParityCase("layer_destroy(layer_id)", "GMRuntime.gml_layer_destroy(layer_id)"),
+    _direct_call('layer_get_id("Instances")'),
+    _direct_call("layer_exists(layer_id)"),
+    _direct_call("layer_get_name(layer_id)"),
+    _direct_call("layer_get_all()"),
+    _direct_call("layer_get_depth(layer_id)"),
+    _direct_call("layer_depth(layer_id, 50)"),
+    _direct_call("layer_get_id_at_depth(50)"),
+    _direct_call('layer_create(25, "Effects")'),
+    _direct_call("layer_add_instance(layer_id, id)"),
+    _direct_call("layer_get_all_elements(layer_id)"),
+    _direct_call("layer_get_element_type(element)"),
+    _direct_call("layer_background_get_id(layer_id)"),
+    _direct_call("layer_background_alpha(bg, 0.25)"),
+    _direct_call("layer_background_blend(bg, 255)"),
+    _direct_call("layer_destroy(layer_id)"),
     RuntimeValueParityCase("timeline_exists(tl_intro)", 'GMRuntime.gml_timeline_exists(GMRuntime.gml_asset_get_index("tl_intro"))'),
     RuntimeValueParityCase("timeline_get_name(tl_intro)", 'GMRuntime.gml_timeline_get_name(GMRuntime.gml_asset_get_index("tl_intro"))'),
     RuntimeValueParityCase("timeline_moment_add_script(tl_intro, 2, scr_add)", 'GMRuntime.gml_timeline_moment_add_script(GMRuntime.gml_asset_get_index("tl_intro"), 2, GMRuntime.gml_asset_get_index("scr_add"))'),
@@ -525,37 +494,37 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
     RuntimeValueParityCase("timeline_size(tl_intro)", 'GMRuntime.gml_timeline_size(GMRuntime.gml_asset_get_index("tl_intro"))'),
     RuntimeValueParityCase("timeline_max_moment(tl_intro)", 'GMRuntime.gml_timeline_max_moment(GMRuntime.gml_asset_get_index("tl_intro"))'),
     RuntimeValueParityCase("timeline_step()", "GMRuntime.gml_timeline_step(self)"),
-    RuntimeValueParityCase("timeline_step(id)", "GMRuntime.gml_timeline_step(id)"),
+    _direct_call("timeline_step(id)"),
     RuntimeValueParityCase("sequence_exists(seq_intro)", 'GMRuntime.gml_sequence_exists(GMRuntime.gml_asset_get_index("seq_intro"))'),
     RuntimeValueParityCase("sequence_get(seq_intro)", 'GMRuntime.gml_sequence_get(GMRuntime.gml_asset_get_index("seq_intro"))'),
-    RuntimeValueParityCase("sequence_create()", "GMRuntime.gml_sequence_create()"),
-    RuntimeValueParityCase("sequence_destroy(seq)", "GMRuntime.gml_sequence_destroy(seq)"),
+    _direct_call("sequence_create()"),
+    _direct_call("sequence_destroy(seq)"),
     RuntimeValueParityCase("layer_sequence_create(layer_id, 1, 2, seq_intro)", 'GMRuntime.gml_layer_sequence_create(layer_id, 1, 2, GMRuntime.gml_asset_get_index("seq_intro"))'),
-    RuntimeValueParityCase("layer_sequence_get_instance(seq_el)", "GMRuntime.gml_layer_sequence_get_instance(seq_el)"),
-    RuntimeValueParityCase("layer_sequence_headpos(seq_el, 10)", "GMRuntime.gml_layer_sequence_headpos(seq_el, 10)"),
-    RuntimeValueParityCase("layer_sequence_get_headpos(seq_el)", "GMRuntime.gml_layer_sequence_get_headpos(seq_el)"),
-    RuntimeValueParityCase("layer_sequence_speedscale(seq_el, 0.5)", "GMRuntime.gml_layer_sequence_speedscale(seq_el, 0.5)"),
-    RuntimeValueParityCase("layer_sequence_get_speedscale(seq_el)", "GMRuntime.gml_layer_sequence_get_speedscale(seq_el)"),
+    _direct_call("layer_sequence_get_instance(seq_el)"),
+    _direct_call("layer_sequence_headpos(seq_el, 10)"),
+    _direct_call("layer_sequence_get_headpos(seq_el)"),
+    _direct_call("layer_sequence_speedscale(seq_el, 0.5)"),
+    _direct_call("layer_sequence_get_speedscale(seq_el)"),
     RuntimeValueParityCase("layer_sequence_headdir(seq_el, seqdir_left)", "GMRuntime.gml_layer_sequence_headdir(seq_el, -1)"),
-    RuntimeValueParityCase("layer_sequence_pause(seq_el)", "GMRuntime.gml_layer_sequence_pause(seq_el)"),
-    RuntimeValueParityCase("layer_sequence_play(seq_el)", "GMRuntime.gml_layer_sequence_play(seq_el)"),
-    RuntimeValueParityCase("layer_sequence_is_paused(seq_el)", "GMRuntime.gml_layer_sequence_is_paused(seq_el)"),
-    RuntimeValueParityCase("layer_sequence_step(seq_el, 4)", "GMRuntime.gml_layer_sequence_step(seq_el, 4)"),
+    _direct_call("layer_sequence_pause(seq_el)"),
+    _direct_call("layer_sequence_play(seq_el)"),
+    _direct_call("layer_sequence_is_paused(seq_el)"),
+    _direct_call("layer_sequence_step(seq_el, 4)"),
     RuntimeValueParityCase("alarm_get(0)", "GMRuntime.gml_alarm_get(self, 0)"),
     RuntimeValueParityCase("alarm_set(0, 30)", "GMRuntime.gml_alarm_set(self, 0, 30)"),
-    RuntimeValueParityCase("time_source_create(null, 60, 0, cb)", "GMRuntime.gml_time_source_create(null, 60, 0, cb)"),
-    RuntimeValueParityCase("time_source_start(ts)", "GMRuntime.gml_time_source_start(ts)"),
-    RuntimeValueParityCase("time_source_stop(ts)", "GMRuntime.gml_time_source_stop(ts)"),
-    RuntimeValueParityCase("time_source_pause(ts)", "GMRuntime.gml_time_source_pause(ts)"),
-    RuntimeValueParityCase("time_source_resume(ts)", "GMRuntime.gml_time_source_resume(ts)"),
-    RuntimeValueParityCase("time_source_destroy(ts)", "GMRuntime.gml_time_source_destroy(ts)"),
-    RuntimeValueParityCase("time_source_get_state(ts)", "GMRuntime.gml_time_source_get_state(ts)"),
-    RuntimeValueParityCase("time_source_get_period(ts)", "GMRuntime.gml_time_source_get_period(ts)"),
-    RuntimeValueParityCase("time_source_get_reps_completed(ts)", "GMRuntime.gml_time_source_get_reps_completed(ts)"),
-    RuntimeValueParityCase("time_source_get_reps_remaining(ts)", "GMRuntime.gml_time_source_get_reps_remaining(ts)"),
-    RuntimeValueParityCase("time_source_get_time_remaining(ts)", "GMRuntime.gml_time_source_get_time_remaining(ts)"),
-    RuntimeValueParityCase("call_later(60, 0, cb)", "GMRuntime.gml_call_later(60, 0, cb)"),
-    RuntimeValueParityCase("call_cancel(handle)", "GMRuntime.gml_call_cancel(handle)"),
+    _direct_call("time_source_create(null, 60, 0, cb)"),
+    _direct_call("time_source_start(ts)"),
+    _direct_call("time_source_stop(ts)"),
+    _direct_call("time_source_pause(ts)"),
+    _direct_call("time_source_resume(ts)"),
+    _direct_call("time_source_destroy(ts)"),
+    _direct_call("time_source_get_state(ts)"),
+    _direct_call("time_source_get_period(ts)"),
+    _direct_call("time_source_get_reps_completed(ts)"),
+    _direct_call("time_source_get_reps_remaining(ts)"),
+    _direct_call("time_source_get_time_remaining(ts)"),
+    _direct_call("call_later(60, 0, cb)"),
+    _direct_call("call_cancel(handle)"),
     RuntimeValueParityCase("instance_count", 'GMRuntime.gml_builtin_global("instance_count")'),
     RuntimeValueParityCase("async_load", 'GMRuntime.gml_builtin_global("async_load")'),
     RuntimeValueParityCase("event_data", 'GMRuntime.gml_builtin_global("event_data")'),
@@ -567,19 +536,13 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
     ),
     RuntimeValueParityCase("array_equals([NaN], [NaN])", "GMRuntime.gml_array_equals([NAN], [NAN])"),
     RuntimeValueParityCase("array_push(items, 2, 3)", "GMRuntime.gml_array_push(items, [2, 3])"),
-    RuntimeValueParityCase('asset_get_index("s_player")', 'GMRuntime.gml_asset_get_index("s_player")'),
-    RuntimeValueParityCase("asset_get_type(sprite_index)", "GMRuntime.gml_asset_get_type(sprite_index)"),
-    RuntimeValueParityCase("asset_get_ids()", "GMRuntime.gml_asset_get_ids()"),
-    RuntimeValueParityCase('asset_get_ids("sprite")', 'GMRuntime.gml_asset_get_ids("sprite")'),
-    RuntimeValueParityCase('asset_get_type_name("sprite")', 'GMRuntime.gml_asset_get_type_name("sprite")'),
-    RuntimeValueParityCase(
-        'asset_get_index_from_id("sprites/s_player/s_player.yy")',
-        'GMRuntime.gml_asset_get_index_from_id("sprites/s_player/s_player.yy")',
-    ),
-    RuntimeValueParityCase(
-        'asset_has_any_tag("s_player", ["player"])',
-        'GMRuntime.gml_asset_has_any_tag("s_player", ["player"])',
-    ),
+    _direct_call('asset_get_index("s_player")'),
+    _direct_call("asset_get_type(sprite_index)"),
+    _direct_call("asset_get_ids()"),
+    _direct_call('asset_get_ids("sprite")'),
+    _direct_call('asset_get_type_name("sprite")'),
+    _direct_call('asset_get_index_from_id("sprites/s_player/s_player.yy")'),
+    _direct_call('asset_has_any_tag("s_player", ["player"])'),
     RuntimeValueParityCase(
         'instance_create_layer(x, y, "Instances", o_enemy)',
         'GMRuntime.gml_instance_create_layer(position.x, position.y, "Instances", GMRuntime.gml_asset_get_index("o_enemy"), self)',
@@ -589,7 +552,7 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         'GMRuntime.gml_instance_create_depth(position.x, position.y, -10, GMRuntime.gml_asset_get_index("o_enemy"), self)',
     ),
     RuntimeValueParityCase("instance_destroy()", "GMRuntime.gml_instance_destroy(self)"),
-    RuntimeValueParityCase("instance_destroy(other)", "GMRuntime.gml_instance_destroy(other)"),
+    _direct_call("instance_destroy(other)"),
     RuntimeValueParityCase(
         "instance_exists(o_enemy)",
         'GMRuntime.gml_instance_exists(GMRuntime.gml_asset_get_index("o_enemy"))',
@@ -610,33 +573,24 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         "instance_furthest(x, y, o_enemy)",
         'GMRuntime.gml_instance_furthest(position.x, position.y, GMRuntime.gml_asset_get_index("o_enemy"))',
     ),
-    RuntimeValueParityCase("instance_id_get(0)", "GMRuntime.gml_instance_id_get(0)"),
+    _direct_call("instance_id_get(0)"),
     RuntimeValueParityCase("instance_deactivate_all(true)", "GMRuntime.gml_instance_deactivate_all(self, true)"),
     RuntimeValueParityCase(
         "instance_deactivate_object(o_enemy)",
         'GMRuntime.gml_instance_deactivate_object(GMRuntime.gml_asset_get_index("o_enemy"))',
     ),
-    RuntimeValueParityCase(
-        "instance_deactivate_object(self)", "GMRuntime.gml_instance_deactivate_object(self)"
-    ),
+    _direct_call("instance_deactivate_object(self)"),
     RuntimeValueParityCase(
         "instance_deactivate_region(0, 0, 64, 32, false, true)",
         "GMRuntime.gml_instance_deactivate_region(self, 0, 0, 64, 32, false, true)",
     ),
-    RuntimeValueParityCase(
-        'instance_deactivate_layer("Enemies")', 'GMRuntime.gml_instance_deactivate_layer("Enemies")'
-    ),
-    RuntimeValueParityCase("instance_activate_all()", "GMRuntime.gml_instance_activate_all()"),
+    _direct_call('instance_deactivate_layer("Enemies")'),
+    _direct_call("instance_activate_all()"),
     RuntimeValueParityCase(
         "instance_activate_object(all)", "GMRuntime.gml_instance_activate_object(GMRuntime.gml_instance_all())"
     ),
-    RuntimeValueParityCase(
-        "instance_activate_region(0, 0, 64, 32, true)",
-        "GMRuntime.gml_instance_activate_region(0, 0, 64, 32, true)",
-    ),
-    RuntimeValueParityCase(
-        "instance_activate_layer(layer)", "GMRuntime.gml_instance_activate_layer(layer)"
-    ),
+    _direct_call("instance_activate_region(0, 0, 64, 32, true)"),
+    _direct_call("instance_activate_layer(layer)"),
     RuntimeValueParityCase(
         "place_meeting(x, y, o_enemy)",
         'GMRuntime.gml_place_meeting(self, position.x, position.y, GMRuntime.gml_asset_get_index("o_enemy"))',
@@ -722,8 +676,8 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         "path_get_length(path_patrol)",
         'GMRuntime.gml_path_get_length(GMRuntime.gml_asset_get_index("path_patrol"))',
     ),
-    RuntimeValueParityCase("mp_grid_create(0, 0, 4, 4, 16, 16)", "GMRuntime.gml_mp_grid_create(0, 0, 4, 4, 16, 16)"),
-    RuntimeValueParityCase("mp_grid_add_cell(grid, 1, 2)", "GMRuntime.gml_mp_grid_add_cell(grid, 1, 2)"),
+    _direct_call("mp_grid_create(0, 0, 4, 4, 16, 16)"),
+    _direct_call("mp_grid_add_cell(grid, 1, 2)"),
     RuntimeValueParityCase(
         "mp_grid_add_instances(grid, o_enemy, true)",
         'GMRuntime.gml_mp_grid_add_instances(grid, GMRuntime.gml_asset_get_index("o_enemy"), true)',
@@ -736,17 +690,11 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         "distance_to_object(o_enemy)",
         'GMRuntime.gml_distance_to_object(self, GMRuntime.gml_asset_get_index("o_enemy"))',
     ),
-    RuntimeValueParityCase(
-        "matrix_build_lookat(0, 0, -10, 0, 0, 0, 0, 1, 0)",
-        "GMRuntime.gml_matrix_build_lookat(0, 0, -10, 0, 0, 0, 0, 1, 0)",
-    ),
-    RuntimeValueParityCase(
-        "matrix_build_projection_ortho(320, 180, 1, 1000)",
-        "GMRuntime.gml_matrix_build_projection_ortho(320, 180, 1, 1000)",
-    ),
-    RuntimeValueParityCase("make_color_rgb(255, 128, 0)", "GMRuntime.gml_make_color_rgb(255, 128, 0)"),
+    _direct_call("matrix_build_lookat(0, 0, -10, 0, 0, 0, 0, 1, 0)"),
+    _direct_call("matrix_build_projection_ortho(320, 180, 1, 1000)"),
+    _direct_call("make_color_rgb(255, 128, 0)"),
     RuntimeValueParityCase("make_colour_rgb(255, 128, 0)", "GMRuntime.gml_make_color_rgb(255, 128, 0)"),
-    RuntimeValueParityCase("make_color_hsv(0, 255, 255)", "GMRuntime.gml_make_color_hsv(0, 255, 255)"),
+    _direct_call("make_color_hsv(0, 255, 255)"),
     RuntimeValueParityCase("make_colour_hsv(0, 255, 255)", "GMRuntime.gml_make_color_hsv(0, 255, 255)"),
     RuntimeValueParityCase(
         "merge_color(c_red, c_blue, 0.5)",
@@ -769,7 +717,7 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
     RuntimeValueParityCase("color_get_value(c_red)", "GMRuntime.gml_color_get_value(0x0000ff)"),
     RuntimeValueParityCase("colour_get_value(c_red)", "GMRuntime.gml_color_get_value(0x0000ff)"),
     RuntimeValueParityCase("draw_set_color(c_red)", "GMRuntime.gml_draw_set_color(0x0000ff)"),
-    RuntimeValueParityCase("draw_get_color()", "GMRuntime.gml_draw_get_color()"),
+    _direct_call("draw_get_color()"),
     RuntimeValueParityCase("draw_set_colour(c_red)", "GMRuntime.gml_draw_set_color(0x0000ff)"),
     RuntimeValueParityCase("draw_get_colour()", "GMRuntime.gml_draw_get_color()"),
     RuntimeValueParityCase(
@@ -788,19 +736,19 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         "draw_healthbar(0, 0, 10, 4, 50, c_black, c_red, c_lime, 0, true, true)",
         "GMRuntime.gml_draw_healthbar(0, 0, 10, 4, 50, 0x000000, 0x0000ff, 0x00ff00, 0, true, true)",
     ),
-    RuntimeValueParityCase("draw_set_alpha(0.5)", "GMRuntime.gml_draw_set_alpha(0.5)"),
-    RuntimeValueParityCase("draw_get_alpha()", "GMRuntime.gml_draw_get_alpha()"),
-    RuntimeValueParityCase("draw_set_line_width(2)", "GMRuntime.gml_draw_set_line_width(2)"),
-    RuntimeValueParityCase("draw_line(0, 1, 2, 3)", "GMRuntime.gml_draw_line(0, 1, 2, 3)"),
-    RuntimeValueParityCase("draw_line_width(0, 1, 2, 3, 4)", "GMRuntime.gml_draw_line_width(0, 1, 2, 3, 4)"),
-    RuntimeValueParityCase("draw_rectangle(0, 0, 10, 20, false)", "GMRuntime.gml_draw_rectangle(0, 0, 10, 20, false)"),
+    _direct_call("draw_set_alpha(0.5)"),
+    _direct_call("draw_get_alpha()"),
+    _direct_call("draw_set_line_width(2)"),
+    _direct_call("draw_line(0, 1, 2, 3)"),
+    _direct_call("draw_line_width(0, 1, 2, 3, 4)"),
+    _direct_call("draw_rectangle(0, 0, 10, 20, false)"),
     RuntimeValueParityCase(
         "draw_rectangle_color(0, 0, 10, 20, c_red, c_white, c_blue, c_black, false)",
         "GMRuntime.gml_draw_rectangle_color(0, 0, 10, 20, 0x0000ff, 0xffffff, 0xff0000, 0x000000, false)",
     ),
-    RuntimeValueParityCase("draw_circle(4, 5, 8, true)", "GMRuntime.gml_draw_circle(4, 5, 8, true)"),
-    RuntimeValueParityCase("draw_triangle(0, 0, 4, 0, 0, 4, false)", "GMRuntime.gml_draw_triangle(0, 0, 4, 0, 0, 4, false)"),
-    RuntimeValueParityCase("draw_point(1, 2)", "GMRuntime.gml_draw_point(1, 2)"),
+    _direct_call("draw_circle(4, 5, 8, true)"),
+    _direct_call("draw_triangle(0, 0, 4, 0, 0, 4, false)"),
+    _direct_call("draw_point(1, 2)"),
     RuntimeValueParityCase("draw_self()", "GMRuntime.gml_draw_self(self)"),
     RuntimeValueParityCase(
         "draw_sprite(spr_player, image_index, x, y)",
@@ -810,107 +758,104 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         "draw_sprite_ext(spr_player, 0, x, y, 2, 1, image_angle, c_white, image_alpha)",
         'GMRuntime.gml_draw_sprite_ext(GMRuntime.gml_asset_get_index("spr_player"), 0, position.x, position.y, 2, 1, image_angle, 0xffffff, image_alpha)',
     ),
-    RuntimeValueParityCase(
-        'draw_text(8, 9, "Score")',
-        'GMRuntime.gml_draw_text(8, 9, "Score")',
-    ),
+    _direct_call('draw_text(8, 9, "Score")'),
     RuntimeValueParityCase("draw_set_halign(fa_center)", "GMRuntime.gml_draw_set_halign(1)"),
     RuntimeValueParityCase("draw_set_valign(fa_bottom)", "GMRuntime.gml_draw_set_valign(2)"),
-    RuntimeValueParityCase("string_width(label)", "GMRuntime.gml_string_width(label)"),
-    RuntimeValueParityCase("surface_create(64, 32)", "GMRuntime.gml_surface_create(64, 32)"),
+    _direct_call("string_width(label)"),
+    _direct_call("surface_create(64, 32)"),
     RuntimeValueParityCase("surface_create(64, 32, surface_rgba8unorm)", "GMRuntime.gml_surface_create(64, 32, 0)"),
-    RuntimeValueParityCase("surface_exists(surf)", "GMRuntime.gml_surface_exists(surf)"),
-    RuntimeValueParityCase("surface_free(surf)", "GMRuntime.gml_surface_free(surf)"),
-    RuntimeValueParityCase("surface_set_target(surf)", "GMRuntime.gml_surface_set_target(surf)"),
-    RuntimeValueParityCase("surface_reset_target()", "GMRuntime.gml_surface_reset_target()"),
-    RuntimeValueParityCase("surface_get_width(surf)", "GMRuntime.gml_surface_get_width(surf)"),
-    RuntimeValueParityCase("surface_get_height(surf)", "GMRuntime.gml_surface_get_height(surf)"),
-    RuntimeValueParityCase("draw_surface(surf, 0, 0)", "GMRuntime.gml_draw_surface(surf, 0, 0)"),
+    _direct_call("surface_exists(surf)"),
+    _direct_call("surface_free(surf)"),
+    _direct_call("surface_set_target(surf)"),
+    _direct_call("surface_reset_target()"),
+    _direct_call("surface_get_width(surf)"),
+    _direct_call("surface_get_height(surf)"),
+    _direct_call("draw_surface(surf, 0, 0)"),
     RuntimeValueParityCase("draw_surface_ext(surf, 0, 0, 2, 2, 0, c_white, 1)", "GMRuntime.gml_draw_surface_ext(surf, 0, 0, 2, 2, 0, 0xffffff, 1)"),
-    RuntimeValueParityCase("surface_copy(dst, 1, 2, src)", "GMRuntime.gml_surface_copy(dst, 1, 2, src)"),
-    RuntimeValueParityCase('surface_save(surf, "shot.png")', 'GMRuntime.gml_surface_save(surf, "shot.png")'),
+    _direct_call("surface_copy(dst, 1, 2, src)"),
+    _direct_call('surface_save(surf, "shot.png")'),
     RuntimeValueParityCase("application_surface", 'GMRuntime.gml_builtin_global("application_surface")'),
-    RuntimeValueParityCase("application_surface_enable(false)", "GMRuntime.gml_application_surface_enable(false)"),
-    RuntimeValueParityCase("application_surface_is_enabled()", "GMRuntime.gml_application_surface_is_enabled()"),
-    RuntimeValueParityCase("application_surface_draw_enable(false)", "GMRuntime.gml_application_surface_draw_enable(false)"),
-    RuntimeValueParityCase("application_surface_is_draw_enabled()", "GMRuntime.gml_application_surface_is_draw_enabled()"),
-    RuntimeValueParityCase("application_get_position()", "GMRuntime.gml_application_get_position()"),
-    RuntimeValueParityCase("camera_create()", "GMRuntime.gml_camera_create()"),
+    _direct_call("application_surface_enable(false)"),
+    _direct_call("application_surface_is_enabled()"),
+    _direct_call("application_surface_draw_enable(false)"),
+    _direct_call("application_surface_is_draw_enabled()"),
+    _direct_call("application_get_position()"),
+    _direct_call("camera_create()"),
     RuntimeValueParityCase(
         "camera_create_view(0, 0, 320, 180, 0, o_enemy, 16, 16, 4, 4)",
         'GMRuntime.gml_camera_create_view(0, 0, 320, 180, 0, GMRuntime.gml_asset_get_index("o_enemy"), 16, 16, 4, 4)',
     ),
-    RuntimeValueParityCase("camera_destroy(cam)", "GMRuntime.gml_camera_destroy(cam)"),
-    RuntimeValueParityCase("camera_apply(cam)", "GMRuntime.gml_camera_apply(cam)"),
-    RuntimeValueParityCase("camera_get_active()", "GMRuntime.gml_camera_get_active()"),
-    RuntimeValueParityCase("camera_set_view_pos(cam, 10, 20)", "GMRuntime.gml_camera_set_view_pos(cam, 10, 20)"),
-    RuntimeValueParityCase("camera_set_view_size(cam, 320, 180)", "GMRuntime.gml_camera_set_view_size(cam, 320, 180)"),
-    RuntimeValueParityCase("camera_get_view_x(cam)", "GMRuntime.gml_camera_get_view_x(cam)"),
-    RuntimeValueParityCase("camera_get_view_y(cam)", "GMRuntime.gml_camera_get_view_y(cam)"),
-    RuntimeValueParityCase("camera_get_view_width(cam)", "GMRuntime.gml_camera_get_view_width(cam)"),
-    RuntimeValueParityCase("camera_get_view_height(cam)", "GMRuntime.gml_camera_get_view_height(cam)"),
-    RuntimeValueParityCase("camera_set_view_angle(cam, 30)", "GMRuntime.gml_camera_set_view_angle(cam, 30)"),
-    RuntimeValueParityCase("camera_get_view_angle(cam)", "GMRuntime.gml_camera_get_view_angle(cam)"),
-    RuntimeValueParityCase("view_get_camera(0)", "GMRuntime.gml_view_get_camera(0)"),
-    RuntimeValueParityCase("view_set_camera(0, cam)", "GMRuntime.gml_view_set_camera(0, cam)"),
-    RuntimeValueParityCase("view_get_surface_id(0)", "GMRuntime.gml_view_get_surface_id(0)"),
-    RuntimeValueParityCase("view_set_surface_id(0, surf)", "GMRuntime.gml_view_set_surface_id(0, surf)"),
-    RuntimeValueParityCase("view_get_visible(1)", "GMRuntime.gml_view_get_visible(1)"),
-    RuntimeValueParityCase("view_set_visible(1, true)", "GMRuntime.gml_view_set_visible(1, true)"),
-    RuntimeValueParityCase("view_get_xport(1)", "GMRuntime.gml_view_get_xport(1)"),
-    RuntimeValueParityCase("view_get_yport(1)", "GMRuntime.gml_view_get_yport(1)"),
-    RuntimeValueParityCase("view_get_wport(1)", "GMRuntime.gml_view_get_wport(1)"),
-    RuntimeValueParityCase("view_get_hport(1)", "GMRuntime.gml_view_get_hport(1)"),
-    RuntimeValueParityCase("view_set_xport(1, 320)", "GMRuntime.gml_view_set_xport(1, 320)"),
-    RuntimeValueParityCase("view_set_yport(1, 20)", "GMRuntime.gml_view_set_yport(1, 20)"),
-    RuntimeValueParityCase("view_set_wport(1, 640)", "GMRuntime.gml_view_set_wport(1, 640)"),
-    RuntimeValueParityCase("view_set_hport(1, 360)", "GMRuntime.gml_view_set_hport(1, 360)"),
-    RuntimeValueParityCase("display_get_gui_width()", "GMRuntime.gml_display_get_gui_width()"),
-    RuntimeValueParityCase("display_get_gui_height()", "GMRuntime.gml_display_get_gui_height()"),
-    RuntimeValueParityCase("display_set_gui_size(640, 360)", "GMRuntime.gml_display_set_gui_size(640, 360)"),
-    RuntimeValueParityCase("display_set_gui_maximise()", "GMRuntime.gml_display_set_gui_maximise()"),
-    RuntimeValueParityCase("display_set_gui_maximise(0.5, 0.5, 2, 4)", "GMRuntime.gml_display_set_gui_maximise(0.5, 0.5, 2, 4)"),
-    RuntimeValueParityCase("display_get_width()", "GMRuntime.gml_display_get_width()"),
-    RuntimeValueParityCase("display_get_height()", "GMRuntime.gml_display_get_height()"),
-    RuntimeValueParityCase("display_get_dpi_x()", "GMRuntime.gml_display_get_dpi_x()"),
-    RuntimeValueParityCase("display_get_dpi_y()", "GMRuntime.gml_display_get_dpi_y()"),
-    RuntimeValueParityCase("display_get_orientation()", "GMRuntime.gml_display_get_orientation()"),
-    RuntimeValueParityCase("display_set_orientation(0)", "GMRuntime.gml_display_set_orientation(0)"),
-    RuntimeValueParityCase("display_get_frequency()", "GMRuntime.gml_display_get_frequency()"),
-    RuntimeValueParityCase("display_reset(0, false)", "GMRuntime.gml_display_reset(0, false)"),
-    RuntimeValueParityCase("display_get_timing_method()", "GMRuntime.gml_display_get_timing_method()"),
+    _direct_call("camera_destroy(cam)"),
+    _direct_call("camera_apply(cam)"),
+    _direct_call("camera_get_active()"),
+    _direct_call("camera_set_view_pos(cam, 10, 20)"),
+    _direct_call("camera_set_view_size(cam, 320, 180)"),
+    _direct_call("camera_get_view_x(cam)"),
+    _direct_call("camera_get_view_y(cam)"),
+    _direct_call("camera_get_view_width(cam)"),
+    _direct_call("camera_get_view_height(cam)"),
+    _direct_call("camera_set_view_angle(cam, 30)"),
+    _direct_call("camera_get_view_angle(cam)"),
+    _direct_call("view_get_camera(0)"),
+    _direct_call("view_set_camera(0, cam)"),
+    _direct_call("view_get_surface_id(0)"),
+    _direct_call("view_set_surface_id(0, surf)"),
+    _direct_call("view_get_visible(1)"),
+    _direct_call("view_set_visible(1, true)"),
+    _direct_call("view_get_xport(1)"),
+    _direct_call("view_get_yport(1)"),
+    _direct_call("view_get_wport(1)"),
+    _direct_call("view_get_hport(1)"),
+    _direct_call("view_set_xport(1, 320)"),
+    _direct_call("view_set_yport(1, 20)"),
+    _direct_call("view_set_wport(1, 640)"),
+    _direct_call("view_set_hport(1, 360)"),
+    _direct_call("display_get_gui_width()"),
+    _direct_call("display_get_gui_height()"),
+    _direct_call("display_set_gui_size(640, 360)"),
+    _direct_call("display_set_gui_maximise()"),
+    _direct_call("display_set_gui_maximise(0.5, 0.5, 2, 4)"),
+    _direct_call("display_get_width()"),
+    _direct_call("display_get_height()"),
+    _direct_call("display_get_dpi_x()"),
+    _direct_call("display_get_dpi_y()"),
+    _direct_call("display_get_orientation()"),
+    _direct_call("display_set_orientation(0)"),
+    _direct_call("display_get_frequency()"),
+    _direct_call("display_reset(0, false)"),
+    _direct_call("display_get_timing_method()"),
     RuntimeValueParityCase("display_set_timing_method(tm_sleep)", "GMRuntime.gml_display_set_timing_method(0)"),
-    RuntimeValueParityCase("display_get_sleep_margin()", "GMRuntime.gml_display_get_sleep_margin()"),
-    RuntimeValueParityCase("display_set_sleep_margin(12)", "GMRuntime.gml_display_set_sleep_margin(12)"),
-    RuntimeValueParityCase("display_mouse_set(10, 20)", "GMRuntime.gml_display_mouse_set(10, 20)"),
-    RuntimeValueParityCase("display_set_ui_visibility(0)", "GMRuntime.gml_display_set_ui_visibility(0)"),
-    RuntimeValueParityCase("window_center()", "GMRuntime.gml_window_center()"),
-    RuntimeValueParityCase("window_get_fullscreen()", "GMRuntime.gml_window_get_fullscreen()"),
-    RuntimeValueParityCase("window_get_width()", "GMRuntime.gml_window_get_width()"),
-    RuntimeValueParityCase("window_get_height()", "GMRuntime.gml_window_get_height()"),
-    RuntimeValueParityCase("window_get_x()", "GMRuntime.gml_window_get_x()"),
-    RuntimeValueParityCase("window_get_y()", "GMRuntime.gml_window_get_y()"),
-    RuntimeValueParityCase("window_get_visible_rects()", "GMRuntime.gml_window_get_visible_rects()"),
-    RuntimeValueParityCase("window_mouse_get_x()", "GMRuntime.gml_window_mouse_get_x()"),
-    RuntimeValueParityCase("window_mouse_get_y()", "GMRuntime.gml_window_mouse_get_y()"),
-    RuntimeValueParityCase("window_mouse_set(11, 22)", "GMRuntime.gml_window_mouse_set(11, 22)"),
-    RuntimeValueParityCase("window_view_mouse_get_x(1)", "GMRuntime.gml_window_view_mouse_get_x(1)"),
-    RuntimeValueParityCase("window_view_mouse_get_y(1)", "GMRuntime.gml_window_view_mouse_get_y(1)"),
-    RuntimeValueParityCase("window_views_mouse_get_x()", "GMRuntime.gml_window_views_mouse_get_x()"),
-    RuntimeValueParityCase("window_views_mouse_get_y()", "GMRuntime.gml_window_views_mouse_get_y()"),
-    RuntimeValueParityCase("window_set_fullscreen(false)", "GMRuntime.gml_window_set_fullscreen(false)"),
-    RuntimeValueParityCase("window_set_position(10, 20)", "GMRuntime.gml_window_set_position(10, 20)"),
-    RuntimeValueParityCase("window_set_size(640, 480)", "GMRuntime.gml_window_set_size(640, 480)"),
-    RuntimeValueParityCase("window_set_rectangle(0, 0, 320, 240)", "GMRuntime.gml_window_set_rectangle(0, 0, 320, 240)"),
+    _direct_call("display_get_sleep_margin()"),
+    _direct_call("display_set_sleep_margin(12)"),
+    _direct_call("display_mouse_set(10, 20)"),
+    _direct_call("display_set_ui_visibility(0)"),
+    _direct_call("window_center()"),
+    _direct_call("window_get_fullscreen()"),
+    _direct_call("window_get_width()"),
+    _direct_call("window_get_height()"),
+    _direct_call("window_get_x()"),
+    _direct_call("window_get_y()"),
+    _direct_call("window_get_visible_rects()"),
+    _direct_call("window_mouse_get_x()"),
+    _direct_call("window_mouse_get_y()"),
+    _direct_call("window_mouse_set(11, 22)"),
+    _direct_call("window_view_mouse_get_x(1)"),
+    _direct_call("window_view_mouse_get_y(1)"),
+    _direct_call("window_views_mouse_get_x()"),
+    _direct_call("window_views_mouse_get_y()"),
+    _direct_call("window_set_fullscreen(false)"),
+    _direct_call("window_set_position(10, 20)"),
+    _direct_call("window_set_size(640, 480)"),
+    _direct_call("window_set_rectangle(0, 0, 320, 240)"),
     RuntimeValueParityCase("window_set_cursor(cr_default)", "GMRuntime.gml_window_set_cursor(0)"),
-    RuntimeValueParityCase("window_set_min_width(200)", "GMRuntime.gml_window_set_min_width(200)"),
-    RuntimeValueParityCase("window_set_max_width(2000)", "GMRuntime.gml_window_set_max_width(2000)"),
-    RuntimeValueParityCase("window_set_min_height(150)", "GMRuntime.gml_window_set_min_height(150)"),
-    RuntimeValueParityCase("window_set_max_height(1500)", "GMRuntime.gml_window_set_max_height(1500)"),
-    RuntimeValueParityCase("window_minimise()", "GMRuntime.gml_window_minimise()"),
-    RuntimeValueParityCase("window_restore()", "GMRuntime.gml_window_restore()"),
-    RuntimeValueParityCase('screen_save("shot.png")', 'GMRuntime.gml_screen_save("shot.png")'),
-    RuntimeValueParityCase('screen_save_part("shot_part.png", 0, 0, 8, 8)', 'GMRuntime.gml_screen_save_part("shot_part.png", 0, 0, 8, 8)'),
+    _direct_call("window_set_min_width(200)"),
+    _direct_call("window_set_max_width(2000)"),
+    _direct_call("window_set_min_height(150)"),
+    _direct_call("window_set_max_height(1500)"),
+    _direct_call("window_minimise()"),
+    _direct_call("window_restore()"),
+    _direct_call('screen_save("shot.png")'),
+    _direct_call('screen_save_part("shot_part.png", 0, 0, 8, 8)'),
     RuntimeValueParityCase("keyboard_check(vk_left)", "GMRuntime.gml_keyboard_check(37)"),
     RuntimeValueParityCase("keyboard_check_pressed(vk_space)", "GMRuntime.gml_keyboard_check_pressed(32)"),
     RuntimeValueParityCase("keyboard_check_released(vk_escape)", "GMRuntime.gml_keyboard_check_released(27)"),
@@ -919,19 +864,19 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
     RuntimeValueParityCase("mouse_check_button_pressed(mb_right)", "GMRuntime.gml_mouse_check_button_pressed(MOUSE_BUTTON_RIGHT)"),
     RuntimeValueParityCase("mouse_check_button_released(mb_middle)", "GMRuntime.gml_mouse_check_button_released(MOUSE_BUTTON_MIDDLE)"),
     RuntimeValueParityCase("mouse_clear(mb_any)", "GMRuntime.gml_mouse_clear(-1)"),
-    RuntimeValueParityCase("io_clear()", "GMRuntime.gml_io_clear()"),
-    RuntimeValueParityCase("display_mouse_get_x()", "GMRuntime.gml_display_mouse_get_x()"),
-    RuntimeValueParityCase("display_mouse_get_y()", "GMRuntime.gml_display_mouse_get_y()"),
-    RuntimeValueParityCase("device_mouse_x_to_gui(0)", "GMRuntime.gml_device_mouse_x_to_gui(0)"),
-    RuntimeValueParityCase("device_mouse_y_to_gui(0)", "GMRuntime.gml_device_mouse_y_to_gui(0)"),
-    RuntimeValueParityCase("gamepad_is_connected(0)", "GMRuntime.gml_gamepad_is_connected(0)"),
+    _direct_call("io_clear()"),
+    _direct_call("display_mouse_get_x()"),
+    _direct_call("display_mouse_get_y()"),
+    _direct_call("device_mouse_x_to_gui(0)"),
+    _direct_call("device_mouse_y_to_gui(0)"),
+    _direct_call("gamepad_is_connected(0)"),
     RuntimeValueParityCase("gamepad_button_check(0, gp_face1)", "GMRuntime.gml_gamepad_button_check(0, JOY_BUTTON_A)"),
     RuntimeValueParityCase("gamepad_button_check_pressed(0, gp_face2)", "GMRuntime.gml_gamepad_button_check_pressed(0, JOY_BUTTON_B)"),
     RuntimeValueParityCase("gamepad_button_check_released(0, gp_face3)", "GMRuntime.gml_gamepad_button_check_released(0, JOY_BUTTON_X)"),
     RuntimeValueParityCase("gamepad_axis_value(0, gp_axislh)", "GMRuntime.gml_gamepad_axis_value(0, JOY_AXIS_LEFT_X)"),
-    RuntimeValueParityCase("gamepad_set_axis_deadzone(0, 0.2)", "GMRuntime.gml_gamepad_set_axis_deadzone(0, 0.2)"),
-    RuntimeValueParityCase("gamepad_get_axis_deadzone(0)", "GMRuntime.gml_gamepad_get_axis_deadzone(0)"),
-    RuntimeValueParityCase("gamepad_set_vibration(0, 1, 0.5)", "GMRuntime.gml_gamepad_set_vibration(0, 1, 0.5)"),
+    _direct_call("gamepad_set_axis_deadzone(0, 0.2)"),
+    _direct_call("gamepad_get_axis_deadzone(0)"),
+    _direct_call("gamepad_set_vibration(0, 1, 0.5)"),
     RuntimeValueParityCase("gamepad_set_color(0, c_blue)", "GMRuntime.gml_gamepad_set_color(0, 0xff0000)"),
     RuntimeValueParityCase(
         "audio_play_sound(snd_hit, 10, false)",
@@ -961,38 +906,17 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
     RuntimeValueParityCase("{a: 1}", 'GMRuntime.gml_struct({"a": 1})'),
     RuntimeValueParityCase("mystruct.a", 'GMRuntime.gml_selector_get(mystruct, "a")'),
     RuntimeValueParityCase('mystruct[$ "x"]', 'GMRuntime.gml_struct_get(mystruct, "x")'),
-    RuntimeValueParityCase('struct_exists(mystruct, "x")', 'GMRuntime.gml_struct_exists(mystruct, "x")'),
-    RuntimeValueParityCase('struct_get(mystruct, "x")', 'GMRuntime.gml_struct_get(mystruct, "x")'),
-    RuntimeValueParityCase('struct_set(mystruct, "x", 1)', 'GMRuntime.gml_struct_set(mystruct, "x", 1)'),
-    RuntimeValueParityCase('struct_remove(mystruct, "x")', 'GMRuntime.gml_struct_remove(mystruct, "x")'),
-    RuntimeValueParityCase(
-        'variable_struct_get(mystruct, "x")',
-        'GMRuntime.gml_variable_struct_get(mystruct, "x")',
-    ),
-    RuntimeValueParityCase(
-        'variable_struct_exists(mystruct, "x")',
-        'GMRuntime.gml_variable_struct_exists(mystruct, "x")',
-    ),
-    RuntimeValueParityCase(
-        'variable_struct_set(mystruct, "x", 10)',
-        'GMRuntime.gml_variable_struct_set(mystruct, "x", 10)',
-    ),
-    RuntimeValueParityCase(
-        'variable_struct_remove(mystruct, "x")',
-        'GMRuntime.gml_variable_struct_remove(mystruct, "x")',
-    ),
-    RuntimeValueParityCase(
-        "variable_struct_get_names(mystruct)",
-        "GMRuntime.gml_variable_struct_get_names(mystruct)",
-    ),
-    RuntimeValueParityCase(
-        "variable_struct_names_count(mystruct)",
-        "GMRuntime.gml_variable_struct_names_count(mystruct)",
-    ),
-    RuntimeValueParityCase(
-        'variable_instance_get(enemy, "hp")',
-        'GMRuntime.gml_variable_instance_get(enemy, "hp")',
-    ),
+    _direct_call('struct_exists(mystruct, "x")'),
+    _direct_call('struct_get(mystruct, "x")'),
+    _direct_call('struct_set(mystruct, "x", 1)'),
+    _direct_call('struct_remove(mystruct, "x")'),
+    _direct_call('variable_struct_get(mystruct, "x")'),
+    _direct_call('variable_struct_exists(mystruct, "x")'),
+    _direct_call('variable_struct_set(mystruct, "x", 10)'),
+    _direct_call('variable_struct_remove(mystruct, "x")'),
+    _direct_call("variable_struct_get_names(mystruct)"),
+    _direct_call("variable_struct_names_count(mystruct)"),
+    _direct_call('variable_instance_get(enemy, "hp")'),
     RuntimeValueParityCase(
         'variable_instance_get(-1, "hp")',
         'GMRuntime.gml_variable_instance_get(self, "hp")',
@@ -1009,14 +933,8 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         'variable_instance_get(-4, "hp")',
         'GMRuntime.gml_variable_instance_get(GMRuntime.gml_instance_noone(), "hp")',
     ),
-    RuntimeValueParityCase(
-        'variable_instance_exists(enemy, "hp")',
-        'GMRuntime.gml_variable_instance_exists(enemy, "hp")',
-    ),
-    RuntimeValueParityCase(
-        'variable_instance_set(enemy, "hp", 10)',
-        'GMRuntime.gml_variable_instance_set(enemy, "hp", 10)',
-    ),
+    _direct_call('variable_instance_exists(enemy, "hp")'),
+    _direct_call('variable_instance_set(enemy, "hp", 10)'),
     RuntimeValueParityCase(
         'variable_instance_set(noone, "hp", 10)',
         'GMRuntime.gml_variable_instance_set(GMRuntime.gml_instance_noone(), "hp", 10)',
@@ -1035,41 +953,23 @@ RUNTIME_VALUE_PARITY_CASES: tuple[RuntimeValueParityCase, ...] = (
         "variable_instance_names_count(global)",
         "GMRuntime.gml_variable_instance_names_count(GMRuntime.gml_global_scope())",
     ),
-    RuntimeValueParityCase(
-        "variable_instance_get_names(enemy)",
-        "GMRuntime.gml_variable_instance_get_names(enemy)",
-    ),
-    RuntimeValueParityCase(
-        "variable_instance_names_count(enemy)",
-        "GMRuntime.gml_variable_instance_names_count(enemy)",
-    ),
+    _direct_call("variable_instance_get_names(enemy)"),
+    _direct_call("variable_instance_names_count(enemy)"),
     RuntimeValueParityCase(
         "variable_instance_get_names(noone)",
         "GMRuntime.gml_variable_instance_get_names(GMRuntime.gml_instance_noone())",
     ),
-    RuntimeValueParityCase(
-        'variable_global_exists("score")',
-        'GMRuntime.gml_variable_global_exists("score")',
-    ),
-    RuntimeValueParityCase(
-        'variable_global_get("score")',
-        'GMRuntime.gml_variable_global_get("score")',
-    ),
-    RuntimeValueParityCase(
-        'variable_global_set("score", 10)',
-        'GMRuntime.gml_variable_global_set("score", 10)',
-    ),
-    RuntimeValueParityCase(
-        'ds_map_find_value(inventory, "food")',
-        'GMRuntime.gml_ds_map_find_value(inventory, "food")',
-    ),
+    _direct_call('variable_global_exists("score")'),
+    _direct_call('variable_global_get("score")'),
+    _direct_call('variable_global_set("score", 10)'),
+    _direct_call('ds_map_find_value(inventory, "food")'),
     RuntimeValueParityCase('inventory[? "food"]', 'GMRuntime.gml_ds_map_find_value(inventory, "food")'),
-    RuntimeValueParityCase("struct_get_names(mystruct)", "GMRuntime.gml_struct_get_names(mystruct)"),
-    RuntimeValueParityCase("struct_names_count(mystruct)", "GMRuntime.gml_struct_names_count(mystruct)"),
+    _direct_call("struct_get_names(mystruct)"),
+    _direct_call("struct_names_count(mystruct)"),
     RuntimeValueParityCase('string({a: 1})', 'GMRuntime.gml_string(GMRuntime.gml_struct({"a": 1}))'),
-    RuntimeValueParityCase("variable_clone(mystruct)", "GMRuntime.gml_variable_clone(mystruct)"),
-    RuntimeValueParityCase("variable_clone(items, 0)", "GMRuntime.gml_variable_clone(items, 0)"),
-    RuntimeValueParityCase("variable_clone(items, 1)", "GMRuntime.gml_variable_clone(items, 1)"),
+    _direct_call("variable_clone(mystruct)"),
+    _direct_call("variable_clone(items, 0)"),
+    _direct_call("variable_clone(items, 1)"),
     RuntimeValueParityCase("a + b", "GMRuntime.gml_add(a, b)"),
     RuntimeValueParityCase('"a" + "b"', 'GMRuntime.gml_add("a", "b")'),
     RuntimeValueParityCase('1 + "px"', 'GMRuntime.gml_add(1, "px")'),
@@ -1198,6 +1098,14 @@ TYPE_TABLE_OPERATORS = (
 
 
 class TestGMLRuntimeScript(unittest.TestCase):
+    def _assert_runtime_functions(self, *names: str) -> None:
+        for name in names:
+            self.assertIn(f"static func {name}", GML_RUNTIME_SCRIPT)
+
+    def _assert_runtime_contains(self, *fragments: str) -> None:
+        for fragment in fragments:
+            self.assertIn(fragment, GML_RUNTIME_SCRIPT)
+
     def test_runtime_defines_shared_value_helpers(self):
         helper_names: tuple[str, ...] = (
             "gml_undefined",
@@ -1938,17 +1846,12 @@ class TestGMLRuntimeScript(unittest.TestCase):
             "gml_time_source_frame_tick",
             "gml_time_source_step",
         )
-        for helper_name in helper_names:
-            self.assertIn(f"static func {helper_name}", GML_RUNTIME_SCRIPT)
+        self._assert_runtime_functions(*helper_names)
 
     def test_runtime_file_paths_preserve_literal_edge_spaces(self):
-        self.assertIn(
+        self._assert_runtime_contains(
             'static func _gml_file_plain_path(path):\n\treturn str(path).replace("\\\\", "/")',
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             'var relative = str(path).replace("\\\\", "/")',
-            GML_RUNTIME_SCRIPT,
         )
         self.assertNotIn(
             'str(path).replace("\\\\", "/").strip_edges()',
@@ -1960,51 +1863,25 @@ class TestGMLRuntimeScript(unittest.TestCase):
         )
 
     def test_runtime_loads_dedicated_included_file_path_registry(self):
-        self.assertIn(
+        self._assert_runtime_contains(
             'const GML_INCLUDED_FILE_REGISTRY_PATH = "res://gm2godot/gml_included_file_registry.gd"',
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "static func _gml_included_file_registry_ensure_loaded():",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             'registry_script.gml_included_file_registry_entries()',
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "static func _gml_file_resolve_path(path, write = false, expect_directory = false):",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "_gml_file_resolve_path(path, false, true)",
-            GML_RUNTIME_SCRIPT,
         )
         self.assertNotIn(
             "_gml_asset_registry_ensure_loaded()\n\tif _gml_included_file_exact_paths",
             GML_RUNTIME_SCRIPT,
         )
-        self.assertIn(
+        self._assert_runtime_contains(
             "static func gml_included_file_integrity_prewarm():",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "static func gml_included_file_integrity_status():",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "const GML_INCLUDED_FILE_HASH_CHUNK_SIZE = 1048576",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "var context = HashingContext.new()",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "if not _gml_included_file_integrity_established:",
-            GML_RUNTIME_SCRIPT,
+            "if format_version != 2:",
         )
-        self.assertIn("if format_version != 2:", GML_RUNTIME_SCRIPT)
         self.assertNotIn("FileAccess.get_sha256(", GML_RUNTIME_SCRIPT)
 
     def test_runtime_helpers_keep_any_values_untyped(self):
@@ -2014,16 +1891,15 @@ class TestGMLRuntimeScript(unittest.TestCase):
         self.assertNotIn("->", GML_RUNTIME_SCRIPT)
 
     def test_runtime_unsupported_any_diagnostics_name_type(self):
-        self.assertIn("static func gml_type_name(value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return \"godot_type_\" + str(typeof(value))", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_unsupported_type_error(api_name, value):", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func gml_type_name(value):",
+            "return \"godot_type_\" + str(typeof(value))",
+            "static func gml_unsupported_type_error(api_name, value):",
             'return gml_error(str(api_name) + " does not support value of type " + gml_type_name(value))',
-            GML_RUNTIME_SCRIPT,
+            "static func gml_unsupported_binary_type_error(api_name, left, right):",
+            "+ gml_type_name(left)",
+            "+ gml_type_name(right)",
         )
-        self.assertIn("static func gml_unsupported_binary_type_error(api_name, left, right):", GML_RUNTIME_SCRIPT)
-        self.assertIn("+ gml_type_name(left)", GML_RUNTIME_SCRIPT)
-        self.assertIn("+ gml_type_name(right)", GML_RUNTIME_SCRIPT)
 
     def test_runtime_uses_distinct_undefined_sentinel(self):
         self.assertIn("class GMLUndefined:", GML_RUNTIME_SCRIPT)
@@ -2074,127 +1950,116 @@ class TestGMLRuntimeScript(unittest.TestCase):
         self.assertIn("static func _gml_make_handle(kind, index, reference, name, is_valid):", GML_RUNTIME_SCRIPT)
 
     def test_runtime_encodes_typed_handle_values(self):
-        self.assertIn("const GML_HANDLE_TYPE_SHIFT = 32", GML_RUNTIME_SCRIPT)
-        self.assertIn("const GML_HANDLE_INDEX_MASK = 0xffffffff", GML_RUNTIME_SCRIPT)
-        self.assertIn("static var _gml_handle_type_ids = {}", GML_RUNTIME_SCRIPT)
-        self.assertIn("static var _gml_handle_next_type_id = 1", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func is_handle(value):\n\treturn typeof(value) == TYPE_OBJECT and is_instance_valid(value) and value is GMLHandle", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func is_int64(value):\n\treturn typeof(value) == TYPE_OBJECT and is_instance_valid(value) and value is GMLInt64", GML_RUNTIME_SCRIPT)
-        self.assertIn("var handle_type_id = _gml_handle_type_id(handle_kind)", GML_RUNTIME_SCRIPT)
-        self.assertIn("var encoded_value = _gml_encode_handle_value(handle_type_id, handle_index)", GML_RUNTIME_SCRIPT)
-        self.assertIn("type_id = int(handle_type_id)", GML_RUNTIME_SCRIPT)
-        self.assertIn("value = int(encoded_value)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _gml_handle_type_id(kind):", GML_RUNTIME_SCRIPT)
-        self.assertIn("_gml_handle_type_ids[handle_kind] = _gml_handle_next_type_id", GML_RUNTIME_SCRIPT)
-        self.assertIn("_gml_handle_next_type_id += 1", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _gml_encode_handle_value(type_id, index):", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "const GML_HANDLE_TYPE_SHIFT = 32",
+            "const GML_HANDLE_INDEX_MASK = 0xffffffff",
+            "static var _gml_handle_type_ids = {}",
+            "static var _gml_handle_next_type_id = 1",
+            "static func is_handle(value):\n\treturn typeof(value) == TYPE_OBJECT and is_instance_valid(value) and value is GMLHandle",
+            "static func is_int64(value):\n\treturn typeof(value) == TYPE_OBJECT and is_instance_valid(value) and value is GMLInt64",
+            "var handle_type_id = _gml_handle_type_id(handle_kind)",
+            "var encoded_value = _gml_encode_handle_value(handle_type_id, handle_index)",
+            "type_id = int(handle_type_id)",
+            "value = int(encoded_value)",
+            "static func _gml_handle_type_id(kind):",
+            "_gml_handle_type_ids[handle_kind] = _gml_handle_next_type_id",
+            "_gml_handle_next_type_id += 1",
+            "static func _gml_encode_handle_value(type_id, index):",
             "return (int(type_id) << GML_HANDLE_TYPE_SHIFT) | (int(index) & GML_HANDLE_INDEX_MASK)",
-            GML_RUNTIME_SCRIPT,
+            "if is_handle(value):\n\t\treturn GMLInt64.new(value.index)",
+            "if is_handle(value):\n\t\treturn float(value.index)",
+            "if is_handle(value):\n\t\treturn int(value.value)",
         )
-        self.assertIn("if is_handle(value):\n\t\treturn GMLInt64.new(value.index)", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_handle(value):\n\t\treturn float(value.index)", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_handle(value):\n\t\treturn int(value.value)", GML_RUNTIME_SCRIPT)
 
     def test_runtime_normalizes_invalid_handle_values(self):
-        self.assertIn("const GML_HANDLE_INVALID_INDEX = -1", GML_RUNTIME_SCRIPT)
-        self.assertIn("const GML_INSTANCE_SELF_INDEX = -1", GML_RUNTIME_SCRIPT)
-        self.assertIn("const GML_INSTANCE_OTHER_INDEX = -2", GML_RUNTIME_SCRIPT)
-        self.assertIn("const GML_INSTANCE_ALL_INDEX = -3", GML_RUNTIME_SCRIPT)
-        self.assertIn("const GML_INSTANCE_INVALID_INDEX = -4", GML_RUNTIME_SCRIPT)
-        self.assertIn('const GML_INSTANCE_HANDLE_KIND = "instance"', GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_handle_invalid(kind = \"\", invalid_index = GML_HANDLE_INVALID_INDEX):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return _gml_make_handle(str(kind), int(invalid_index), null, \"\", false)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_instance_noone():", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "const GML_HANDLE_INVALID_INDEX = -1",
+            "const GML_INSTANCE_SELF_INDEX = -1",
+            "const GML_INSTANCE_OTHER_INDEX = -2",
+            "const GML_INSTANCE_ALL_INDEX = -3",
+            "const GML_INSTANCE_INVALID_INDEX = -4",
+            'const GML_INSTANCE_HANDLE_KIND = "instance"',
+            "static func gml_handle_invalid(kind = \"\", invalid_index = GML_HANDLE_INVALID_INDEX):",
+            "return _gml_make_handle(str(kind), int(invalid_index), null, \"\", false)",
+            "static func gml_instance_noone():",
             "_gml_instance_noone_handle = gml_handle_invalid(GML_INSTANCE_HANDLE_KIND, GML_INSTANCE_INVALID_INDEX)",
-            GML_RUNTIME_SCRIPT,
+            "static func gml_instance_all():",
+            "return gml_handle_invalid(GML_INSTANCE_HANDLE_KIND, GML_INSTANCE_ALL_INDEX)",
+            'const GML_REFERENCE_HANDLE_KIND = "dbgref"',
+            "static func gml_handle_is_valid(handle):",
+            "if _gml_is_invalid_handle_index(handle.kind, handle.index):",
+            "if typeof(handle.reference) == TYPE_OBJECT and not is_instance_valid(handle.reference):",
         )
-        self.assertIn("static func gml_instance_all():", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_handle_invalid(GML_INSTANCE_HANDLE_KIND, GML_INSTANCE_ALL_INDEX)", GML_RUNTIME_SCRIPT)
-        self.assertIn('const GML_REFERENCE_HANDLE_KIND = "dbgref"', GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_handle_is_valid(handle):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if _gml_is_invalid_handle_index(handle.kind, handle.index):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if typeof(handle.reference) == TYPE_OBJECT and not is_instance_valid(handle.reference):", GML_RUNTIME_SCRIPT)
 
     def test_runtime_resolves_instance_keywords_as_with_targets(self):
-        self.assertIn("static func gml_with_targets(target, current_self = null, current_other = null):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_undefined(target):\n\t\treturn []", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_handle(target) and target.kind == GML_INSTANCE_HANDLE_KIND:", GML_RUNTIME_SCRIPT)
-        self.assertIn("return _gml_instance_keyword_targets(target, current_self, current_other)", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func gml_with_targets(target, current_self = null, current_other = null):",
+            "if is_undefined(target):\n\t\treturn []",
+            "if is_handle(target) and target.kind == GML_INSTANCE_HANDLE_KIND:",
+            "return _gml_instance_keyword_targets(target, current_self, current_other)",
             "var keyword_targets = _gml_legacy_instance_keyword_targets(keyword_index, current_self, current_other)",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn("if keyword_targets != null:\n\t\t\treturn keyword_targets", GML_RUNTIME_SCRIPT)
-        self.assertIn("return [resolved_instance]", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+            "if keyword_targets != null:\n\t\t\treturn keyword_targets",
+            "return [resolved_instance]",
             "static func _gml_instance_keyword_targets(handle, current_self = null, current_other = null):",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "var keyword_targets = _gml_legacy_instance_keyword_targets(handle.index, current_self, current_other)",
-            GML_RUNTIME_SCRIPT,
+            "static func _gml_legacy_instance_keyword_targets(keyword_index, current_self, current_other):",
+            "if keyword_index == GML_INSTANCE_SELF_INDEX:\n\t\treturn [] if current_self == null else [current_self]",
+            "if keyword_index == GML_INSTANCE_OTHER_INDEX:\n\t\treturn [] if current_other == null else [current_other]",
+            "if keyword_index == GML_INSTANCE_ALL_INDEX:\n\t\treturn _gml_all_instance_targets()",
+            "if keyword_index == GML_INSTANCE_INVALID_INDEX:\n\t\treturn []",
+            "return null",
+            "static func _gml_all_instance_targets():",
+            "for entry in _gml_live_instance_entries():",
+            'targets.append(entry["instance"])',
+            "gml_handle_invalidate(handle)",
+            "if _gml_is_invalid_handle_index(handle_kind, handle_index):",
         )
-        self.assertIn("static func _gml_legacy_instance_keyword_targets(keyword_index, current_self, current_other):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if keyword_index == GML_INSTANCE_SELF_INDEX:\n\t\treturn [] if current_self == null else [current_self]", GML_RUNTIME_SCRIPT)
-        self.assertIn("if keyword_index == GML_INSTANCE_OTHER_INDEX:\n\t\treturn [] if current_other == null else [current_other]", GML_RUNTIME_SCRIPT)
-        self.assertIn("if keyword_index == GML_INSTANCE_ALL_INDEX:\n\t\treturn _gml_all_instance_targets()", GML_RUNTIME_SCRIPT)
-        self.assertIn("if keyword_index == GML_INSTANCE_INVALID_INDEX:\n\t\treturn []", GML_RUNTIME_SCRIPT)
-        self.assertIn("return null", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _gml_all_instance_targets():", GML_RUNTIME_SCRIPT)
-        self.assertIn("for entry in _gml_live_instance_entries():", GML_RUNTIME_SCRIPT)
-        self.assertIn('targets.append(entry["instance"])', GML_RUNTIME_SCRIPT)
-        self.assertIn("gml_handle_invalidate(handle)", GML_RUNTIME_SCRIPT)
-        self.assertIn("if _gml_is_invalid_handle_index(handle_kind, handle_index):", GML_RUNTIME_SCRIPT)
 
     def test_runtime_selector_helpers_use_with_targets(self):
-        self.assertIn("static func gml_selector_get(target, member_name, current_self = null, current_other = null):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_struct_get(targets[0], member_name)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_selector_exists(target, member_name, current_self = null, current_other = null):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_struct_exists(targets[0], member_name)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_selector_set(target, member_name, value, current_self = null, current_other = null):", GML_RUNTIME_SCRIPT)
-        self.assertIn("for instance in targets:\n\t\tgml_struct_set(instance, member_name, value)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_selector_update(target, member_name, update_callable, current_self = null, current_other = null):", GML_RUNTIME_SCRIPT)
-        self.assertIn("result = update_callable.call(gml_struct_get(instance, member_name))", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_selector_set_if_nullish(target, member_name, value_callable, current_self = null, current_other = null):", GML_RUNTIME_SCRIPT)
-        self.assertIn("result = gml_struct_set(instance, member_name, value_callable.call())", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_selector_get_names(target, current_self = null, current_other = null):", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_selector_names_count(target, current_self = null, current_other = null):", GML_RUNTIME_SCRIPT)
-        self.assertIn("handle.reference = null", GML_RUNTIME_SCRIPT)
-        self.assertIn("handle.index = _gml_invalid_handle_index(handle.kind)", GML_RUNTIME_SCRIPT)
-        self.assertIn("handle.value = _gml_encode_handle_value(handle.type_id, handle.index)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _gml_invalid_handle_index(kind):", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _gml_is_invalid_handle_index(kind, index):", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _gml_handle_eq(left, right):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return left.kind == right.kind and left.index == right.index", GML_RUNTIME_SCRIPT)
-        self.assertIn("return left.index == _to_int64_value(right)", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func gml_selector_get(target, member_name, current_self = null, current_other = null):",
+            "return gml_struct_get(targets[0], member_name)",
+            "static func gml_selector_exists(target, member_name, current_self = null, current_other = null):",
+            "return gml_struct_exists(targets[0], member_name)",
+            "static func gml_selector_set(target, member_name, value, current_self = null, current_other = null):",
+            "for instance in targets:\n\t\tgml_struct_set(instance, member_name, value)",
+            "static func gml_selector_update(target, member_name, update_callable, current_self = null, current_other = null):",
+            "result = update_callable.call(gml_struct_get(instance, member_name))",
+            "static func gml_selector_set_if_nullish(target, member_name, value_callable, current_self = null, current_other = null):",
+            "result = gml_struct_set(instance, member_name, value_callable.call())",
+            "static func gml_selector_get_names(target, current_self = null, current_other = null):",
+            "static func gml_selector_names_count(target, current_self = null, current_other = null):",
+            "handle.reference = null",
+            "handle.index = _gml_invalid_handle_index(handle.kind)",
+            "handle.value = _gml_encode_handle_value(handle.type_id, handle.index)",
+            "static func _gml_invalid_handle_index(kind):",
+            "static func _gml_is_invalid_handle_index(kind, index):",
+            "static func _gml_handle_eq(left, right):",
+            "return left.kind == right.kind and left.index == right.index",
+            "return left.index == _to_int64_value(right)",
             "if value_type == TYPE_OBJECT and is_instance_valid(value) and value is GMLHandle:\n"
             "\t\t# Most often an instance (or noone) from a query. A destroyed\n"
             "\t\t# instance's id is still a positive number, so true.\n"
             "\t\treturn gml_handle_is_valid(value) or (value.kind == GML_INSTANCE_HANDLE_KIND and value.index >= 0)",
-            GML_RUNTIME_SCRIPT,
         )
 
     def test_runtime_tracks_instance_registry_and_object_selectors(self):
-        self.assertIn("static var _gml_instance_entries = {}", GML_RUNTIME_SCRIPT)
-        self.assertIn("static var _gml_instance_live_order = []", GML_RUNTIME_SCRIPT)
-        self.assertIn("static var _gml_instance_live_by_object = {}", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_instance_register(instance, object_selector = null, parent_selectors = []):", GML_RUNTIME_SCRIPT)
-        self.assertIn('"selector_ids": selector_ids,', GML_RUNTIME_SCRIPT)
-        self.assertIn('"selector_names": selector_names,', GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_instance_unregister(instance_or_handle):", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _gml_instance_selector_targets(selector):", GML_RUNTIME_SCRIPT)
-        self.assertIn("var object_entries: Variant = _gml_instance_object_entries(selector)", GML_RUNTIME_SCRIPT)
-        self.assertIn("return _gml_instance_entry_targets(object_entries)", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static var _gml_instance_entries = {}",
+            "static var _gml_instance_live_order = []",
+            "static var _gml_instance_live_by_object = {}",
+            "static func gml_instance_register(instance, object_selector = null, parent_selectors = []):",
+            '"selector_ids": selector_ids,',
+            '"selector_names": selector_names,',
+            "static func gml_instance_unregister(instance_or_handle):",
+            "static func _gml_instance_selector_targets(selector):",
+            "var object_entries: Variant = _gml_instance_object_entries(selector)",
+            "return _gml_instance_entry_targets(object_entries)",
             "static func gml_instance_create_layer(x, y, layer, object_selector, current_self = null, var_struct = null):",
-            GML_RUNTIME_SCRIPT,
+            "static func gml_instance_destroy(target = null, execute_event = true):",
+            '_gml_instance_perform_own_event(instance, "_on_destroy")',
+            "instance.queue_free()",
         )
-        self.assertIn("static func gml_instance_destroy(target = null, execute_event = true):", GML_RUNTIME_SCRIPT)
-        self.assertIn('_gml_instance_perform_own_event(instance, "_on_destroy")', GML_RUNTIME_SCRIPT)
-        self.assertIn("instance.queue_free()", GML_RUNTIME_SCRIPT)
 
     def test_runtime_collision_queries_use_gamemaker_masks(self):
         self.assertIn("static func gml_place_meeting(current_self, x, y, target):", GML_RUNTIME_SCRIPT)
@@ -2269,121 +2134,103 @@ class TestGMLRuntimeScript(unittest.TestCase):
         self.assertIn("return gml_handle_resolve(gml_handle_from_value(kind, value))", GML_RUNTIME_SCRIPT)
 
     def test_runtime_method_call_slices_array_arguments(self):
-        self.assertIn("static func gml_method_call(", GML_RUNTIME_SCRIPT)
-        self.assertIn("\tcaller_self = null,\n\tcaller_other = null", GML_RUNTIME_SCRIPT)
-        self.assertIn('return gml_unsupported_type_error("GML method_call", method)', GML_RUNTIME_SCRIPT)
-        self.assertIn("var call_args = _gml_method_call_args(array_args, offset, num_args)", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func gml_method_call(",
+            "\tcaller_self = null,\n\tcaller_other = null",
+            'return gml_unsupported_type_error("GML method_call", method)',
+            "var call_args = _gml_method_call_args(array_args, offset, num_args)",
             "resolved_method.gml_callv(call_args, caller_self, caller_other)",
-            GML_RUNTIME_SCRIPT,
+            "static func _gml_method_call_args(array_args, offset, num_args):",
+            "var source = [] if array_args == null else array_args",
+            "if typeof(source) != TYPE_ARRAY:",
+            "if start < 0:\n\t\tstart = source_size + start",
+            "var count = source_size - start if num_args == null else int(_to_real(num_args))",
+            "var step = -1 if count < 0 else 1",
+            "return gml_error(\"GML method_call argument range out of bounds\")",
         )
-        self.assertIn("static func _gml_method_call_args(array_args, offset, num_args):", GML_RUNTIME_SCRIPT)
-        self.assertIn("var source = [] if array_args == null else array_args", GML_RUNTIME_SCRIPT)
-        self.assertIn("if typeof(source) != TYPE_ARRAY:", GML_RUNTIME_SCRIPT)
-        self.assertIn("if start < 0:\n\t\tstart = source_size + start", GML_RUNTIME_SCRIPT)
-        self.assertIn("var count = source_size - start if num_args == null else int(_to_real(num_args))", GML_RUNTIME_SCRIPT)
-        self.assertIn("var step = -1 if count < 0 else 1", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_error(\"GML method_call argument range out of bounds\")", GML_RUNTIME_SCRIPT)
 
     def test_runtime_dynamic_call_dispatch_uses_callv_and_registered_scripts(self):
-        self.assertIn("static func gml_call_value(function_value, args = [], caller_self = null, caller_other = null, function_name = \"\"):", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func gml_call_value(function_value, args = [], caller_self = null, caller_other = null, function_name = \"\"):",
             "function_value.gml_callv(call_args, caller_self, caller_other)",
-            GML_RUNTIME_SCRIPT,
+            "return gml_script_call(descriptor, call_args, caller_self, caller_other)",
+            "static func gml_call_named(function_name, args = [], caller_self = null, caller_other = null):",
+            "var instance_value = gml_selector_get(caller_self, name, caller_self, caller_other)",
+            "return gml_script_execute(name, args, caller_self, caller_other)",
         )
-        self.assertIn("return gml_script_call(descriptor, call_args, caller_self, caller_other)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_call_named(function_name, args = [], caller_self = null, caller_other = null):", GML_RUNTIME_SCRIPT)
-        self.assertIn("var instance_value = gml_selector_get(caller_self, name, caller_self, caller_other)", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_script_execute(name, args, caller_self, caller_other)", GML_RUNTIME_SCRIPT)
 
     def test_runtime_method_accessors_expose_bound_self_and_index(self):
-        self.assertIn("class GMLMethod:", GML_RUNTIME_SCRIPT)
-        self.assertIn("var bound_self = null", GML_RUNTIME_SCRIPT)
-        self.assertIn("var function_value = null", GML_RUNTIME_SCRIPT)
-        self.assertIn("var callable_owner = null", GML_RUNTIME_SCRIPT)
-        self.assertIn("var is_constructor = false", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "class GMLMethod:",
+            "var bound_self = null",
+            "var function_value = null",
+            "var callable_owner = null",
+            "var is_constructor = false",
             "var receiver_argument_count = GML_RECEIVER_ARGUMENTS_NONE",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn("var has_bound_self = true", GML_RUNTIME_SCRIPT)
-        self.assertIn("bound_self = method_self", GML_RUNTIME_SCRIPT)
-        self.assertIn("function_value = method_function", GML_RUNTIME_SCRIPT)
-        self.assertIn("is_constructor = bool(method_is_constructor)", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+            "var has_bound_self = true",
+            "bound_self = method_self",
+            "function_value = method_function",
+            "is_constructor = bool(method_is_constructor)",
             "func gml_callv(args, caller_self = null, caller_other = null):",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "if receiver_argument_count != GML_RECEIVER_ARGUMENTS_NONE:",
-            GML_RUNTIME_SCRIPT,
+            "var method_other = caller_self if has_bound_self else caller_other",
+            "return function_value.callv(args)",
         )
-        self.assertIn("var method_other = caller_self if has_bound_self else caller_other", GML_RUNTIME_SCRIPT)
-        self.assertIn("return function_value.callv(args)", GML_RUNTIME_SCRIPT)
         self.assertNotIn("not function_value.is_standard()", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
             "static func gml_method(scope, func_or_method, method_is_constructor = null):",
-            GML_RUNTIME_SCRIPT,
+            'return gml_unsupported_type_error("GML method", func_or_method)',
+            "var function_value = gml_method_get_index(func_or_method)",
+            "static func gml_receiver_method(scope, callable):",
+            "GML_RECEIVER_ARGUMENTS_SELF_OTHER",
+            "static func gml_method_get_self(method):",
+            'return gml_unsupported_type_error("GML method_get_self", method)',
+            "if method is GMLMethod:",
+            "return method.bound_self",
+            "var bound_self = method.get_object()",
+            "if bound_self == null:\n\t\treturn gml_undefined()",
+            "return bound_self",
+            "static func gml_method_get_index(method):",
+            'return gml_unsupported_type_error("GML method_get_index", method)',
+            "return method.function_value",
+            "return method",
+            "if is_method(value):\n\t\treturn GML_TYPE_METHOD",
         )
-        self.assertIn('return gml_unsupported_type_error("GML method", func_or_method)', GML_RUNTIME_SCRIPT)
-        self.assertIn("var function_value = gml_method_get_index(func_or_method)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_receiver_method(scope, callable):", GML_RUNTIME_SCRIPT)
-        self.assertIn("GML_RECEIVER_ARGUMENTS_SELF_OTHER", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_method_get_self(method):", GML_RUNTIME_SCRIPT)
-        self.assertIn('return gml_unsupported_type_error("GML method_get_self", method)', GML_RUNTIME_SCRIPT)
-        self.assertIn("if method is GMLMethod:", GML_RUNTIME_SCRIPT)
-        self.assertIn("return method.bound_self", GML_RUNTIME_SCRIPT)
-        self.assertIn("var bound_self = method.get_object()", GML_RUNTIME_SCRIPT)
-        self.assertIn("if bound_self == null:\n\t\treturn gml_undefined()", GML_RUNTIME_SCRIPT)
-        self.assertIn("return bound_self", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_method_get_index(method):", GML_RUNTIME_SCRIPT)
-        self.assertIn('return gml_unsupported_type_error("GML method_get_index", method)', GML_RUNTIME_SCRIPT)
-        self.assertIn("return method.function_value", GML_RUNTIME_SCRIPT)
-        self.assertIn("return method", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_method(value):\n\t\treturn GML_TYPE_METHOD", GML_RUNTIME_SCRIPT)
 
     def test_runtime_method_identity_uses_bound_self_and_index(self):
-        self.assertIn("static func _gml_method_same(left, right):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if not is_method(left) or not is_method(right):\n\t\treturn false", GML_RUNTIME_SCRIPT)
-        self.assertIn("var left_self = gml_method_get_self(left)", GML_RUNTIME_SCRIPT)
-        self.assertIn("var right_self = gml_method_get_self(right)", GML_RUNTIME_SCRIPT)
-        self.assertIn("if not gml_eq(left_self, right_self):\n\t\treturn false", GML_RUNTIME_SCRIPT)
-        self.assertIn("var left_index = gml_method_get_index(left)", GML_RUNTIME_SCRIPT)
-        self.assertIn("var right_index = gml_method_get_index(right)", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func _gml_method_same(left, right):",
+            "if not is_method(left) or not is_method(right):\n\t\treturn false",
+            "var left_self = gml_method_get_self(left)",
+            "var right_self = gml_method_get_self(right)",
+            "if not gml_eq(left_self, right_self):\n\t\treturn false",
+            "var left_index = gml_method_get_index(left)",
+            "var right_index = gml_method_get_index(right)",
             "return typeof(left_index) == TYPE_CALLABLE and typeof(right_index) == TYPE_CALLABLE and left_index == right_index",
-            GML_RUNTIME_SCRIPT,
+            "return gml_eq(left_index, right_index)",
         )
-        self.assertIn("return gml_eq(left_index, right_index)", GML_RUNTIME_SCRIPT)
 
     def test_runtime_constructor_methods_allocate_new_structs(self):
-        self.assertIn("static func gml_constructor(scope, func_or_method):", GML_RUNTIME_SCRIPT)
-        self.assertIn("var constructor_method = gml_method(scope, func_or_method, true)", GML_RUNTIME_SCRIPT)
-        self.assertIn("gml_static_get(constructor_method)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_receiver_constructor(scope, callable):", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func gml_constructor(scope, func_or_method):",
+            "var constructor_method = gml_method(scope, func_or_method, true)",
+            "gml_static_get(constructor_method)",
+            "static func gml_receiver_constructor(scope, callable):",
             "static func gml_new(constructor, args = [], caller_self = null, caller_other = null):",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn('return gml_unsupported_type_error("GML new constructor", constructor)', GML_RUNTIME_SCRIPT)
-        self.assertIn("if not constructor.is_constructor:", GML_RUNTIME_SCRIPT)
-        self.assertIn("var instance = gml_struct({})", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+            'return gml_unsupported_type_error("GML new constructor", constructor)',
+            "if not constructor.is_constructor:",
+            "var instance = gml_struct({})",
             "instance[GML_STATIC_LINK_KEY] = _gml_static_ensure(constructor.function_value)",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn("static func _gml_constructor_invoke(", GML_RUNTIME_SCRIPT)
-        self.assertIn("call_args.append(instance)", GML_RUNTIME_SCRIPT)
-        self.assertIn("call_args.append(constructor_other)", GML_RUNTIME_SCRIPT)
-        self.assertIn("call_args.append_array(args)", GML_RUNTIME_SCRIPT)
-        self.assertIn("constructor.function_value.callv(call_args)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_constructor_inherit(", GML_RUNTIME_SCRIPT)
-        self.assertIn("_gml_static_join_parent(instance, constructor.function_value)", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+            "static func _gml_constructor_invoke(",
+            "call_args.append(instance)",
+            "call_args.append(constructor_other)",
+            "call_args.append_array(args)",
+            "constructor.function_value.callv(call_args)",
+            "static func gml_constructor_inherit(",
+            "_gml_static_join_parent(instance, constructor.function_value)",
             "constructor.bound_self if constructor.has_bound_self else caller_other",
-            GML_RUNTIME_SCRIPT,
+            "return instance",
         )
-        self.assertIn("return instance", GML_RUNTIME_SCRIPT)
 
     def test_runtime_throw_preserves_arbitrary_payload_values(self):
         self.assertIn("class GMLException:", GML_RUNTIME_SCRIPT)
@@ -2418,18 +2265,14 @@ class TestGMLRuntimeScript(unittest.TestCase):
         self.assertIn("return not gml_eq(left, right)", GML_RUNTIME_SCRIPT)
 
     def test_runtime_reference_equality_uses_identity(self):
-        self.assertIn("if is_method(left) or is_method(right):\n\t\treturn _gml_method_same(left, right)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _is_gml_reference_value(value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if _is_gml_reference_value(left) or _is_gml_reference_value(right):", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "if is_method(left) or is_method(right):\n\t\treturn _gml_method_same(left, right)",
+            "static func _is_gml_reference_value(value):",
+            "if _is_gml_reference_value(left) or _is_gml_reference_value(right):",
             "return _is_gml_reference_value(left) and _is_gml_reference_value(right) and is_same(left, right)",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "return value_type == TYPE_ARRAY or value_type == TYPE_DICTIONARY or value_type == TYPE_OBJECT",
-            GML_RUNTIME_SCRIPT,
+            "if is_undefined(value) or is_int64(value) or is_ptr(value) or is_handle(value):",
         )
-        self.assertIn("if is_undefined(value) or is_int64(value) or is_ptr(value) or is_handle(value):", GML_RUNTIME_SCRIPT)
 
     def test_runtime_pointer_equality_and_nullish_are_special_cased(self):
         self.assertIn("if is_ptr(left) or is_ptr(right):", GML_RUNTIME_SCRIPT)
@@ -2438,17 +2281,10 @@ class TestGMLRuntimeScript(unittest.TestCase):
         self.assertIn("return is_undefined(value) or (is_ptr(value) and value.value == 0)", GML_RUNTIME_SCRIPT)
 
     def test_runtime_rejects_pointer_numeric_operations(self):
-        self.assertIn(
+        self._assert_runtime_contains(
             'return gml_unsupported_binary_type_error("GML pointer arithmetic", left, right)',
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             'return gml_unsupported_type_error("GML numeric conversion", value)',
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             'return gml_unsupported_type_error("GML bitwise conversion", value)',
-            GML_RUNTIME_SCRIPT,
         )
 
     def test_runtime_converts_real_int64_and_ptr_strings_strictly(self):
@@ -2487,8 +2323,7 @@ class TestGMLRuntimeScript(unittest.TestCase):
         self.assertIn("if is_ptr(value):\n\t\treturn not value.invalid and value.value != 0", GML_RUNTIME_SCRIPT)
 
     def test_runtime_helpers_keep_variant_backed_parameters(self):
-        self.assertIn("static func gml_typeof(value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_bool(value):", GML_RUNTIME_SCRIPT)
+        self._assert_runtime_contains("static func gml_typeof(value):", "static func gml_bool(value):")
         self.assertNotIn("static func gml_typeof(value:", GML_RUNTIME_SCRIPT)
         self.assertNotIn("static func gml_bool(value:", GML_RUNTIME_SCRIPT)
 
@@ -2520,23 +2355,21 @@ class TestGMLRuntimeScript(unittest.TestCase):
         ):
             with self.subTest(constant=constant):
                 self.assertIn(constant, GML_RUNTIME_SCRIPT)
-        self.assertIn("if value == null:\n\t\treturn GML_TYPE_NULL", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "if value == null:\n\t\treturn GML_TYPE_NULL",
             "if is_undefined(value):\n\t\treturn GML_TYPE_UNDEFINED\n\tif value == null:\n\t\treturn GML_TYPE_NULL\n\tif is_handle(value):",
-            GML_RUNTIME_SCRIPT,
         )
         # typeof never says "int32": the runner has one number type.
         self.assertNotIn("GML_TYPE_INT32", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
             "static func gml_typeof(value):\n\tvar value_type = typeof(value)\n"
             "\tif value_type == TYPE_INT or value_type == TYPE_FLOAT:\n\t\treturn GML_TYPE_NUMBER",
-            GML_RUNTIME_SCRIPT,
+            "if is_handle(value):\n\t\treturn GML_TYPE_HANDLE",
+            "if is_handle(value):\n\t\treturn GML_TYPE_HANDLE\n\tif is_int64(value):",
+            "if value_type == TYPE_ARRAY:\n\t\treturn GML_TYPE_ARRAY\n\tif is_method(value):",
+            "if is_int64(value):\n\t\treturn GML_TYPE_INT64",
+            "return GML_TYPE_NUMBER",
         )
-        self.assertIn("if is_handle(value):\n\t\treturn GML_TYPE_HANDLE", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_handle(value):\n\t\treturn GML_TYPE_HANDLE\n\tif is_int64(value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if value_type == TYPE_ARRAY:\n\t\treturn GML_TYPE_ARRAY\n\tif is_method(value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_int64(value):\n\t\treturn GML_TYPE_INT64", GML_RUNTIME_SCRIPT)
-        self.assertIn("return GML_TYPE_NUMBER", GML_RUNTIME_SCRIPT)
 
     def test_runtime_preserves_real_operations_as_float_helpers(self):
         self.assertIn(
@@ -2570,13 +2403,12 @@ class TestGMLRuntimeScript(unittest.TestCase):
         self.assertIn('gml_error("Negative GML array index")', GML_RUNTIME_SCRIPT)
 
     def test_runtime_array_reads_check_bounds_before_access(self):
-        self.assertIn("if typeof(array_value) != TYPE_ARRAY:", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "if typeof(array_value) != TYPE_ARRAY:",
             'return gml_unsupported_type_error("GML array access", array_value)',
-            GML_RUNTIME_SCRIPT,
+            "if resolved_index >= array_value.size():",
+            'return gml_error("GML array index out of bounds")',
         )
-        self.assertIn("if resolved_index >= array_value.size():", GML_RUNTIME_SCRIPT)
-        self.assertIn('return gml_error("GML array index out of bounds")', GML_RUNTIME_SCRIPT)
 
     def test_runtime_array_set_mutates_reference_without_copying(self):
         self.assertIn('return gml_unsupported_type_error("GML array set", array_value)', GML_RUNTIME_SCRIPT)
@@ -2604,130 +2436,106 @@ class TestGMLRuntimeScript(unittest.TestCase):
         self.assertIn("return gml_eq(left, right)", GML_RUNTIME_SCRIPT)
 
     def test_runtime_preserves_nan_numeric_type_and_inequality(self):
-        self.assertIn("static func is_nan_value(value):\n\treturn is_number(value) and is_nan(float(value))", GML_RUNTIME_SCRIPT)
-        self.assertIn("if value_type == TYPE_INT or value_type == TYPE_FLOAT:\n\t\treturn GML_TYPE_NUMBER", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func is_nan_value(value):\n\treturn is_number(value) and is_nan(float(value))",
+            "if value_type == TYPE_INT or value_type == TYPE_FLOAT:\n\t\treturn GML_TYPE_NUMBER",
             "if is_nan(difference):\n\t\tif is_inf(left_value) and is_inf(right_value):\n\t\t\treturn 0\n"
             "\t\treturn GML_COMPARE_UNORDERED",
-            GML_RUNTIME_SCRIPT,
+            "return _gml_compare_numeric(left, right) == 0",
+            "if not _gml_values_equal_for_array(left[index], right[index]):",
+            "return gml_eq(left, right)",
         )
-        self.assertIn("return _gml_compare_numeric(left, right) == 0", GML_RUNTIME_SCRIPT)
-        self.assertIn("if not _gml_values_equal_for_array(left[index], right[index]):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_eq(left, right)", GML_RUNTIME_SCRIPT)
 
     def test_runtime_array_deletion_uses_undefined_without_registries(self):
         self.assertIn("static func gml_undefined():\n\treturn _gml_undefined", GML_RUNTIME_SCRIPT)
         self.assertNotIn("array_registry", GML_RUNTIME_SCRIPT)
 
     def test_runtime_array_copy_on_write_flag_emits_diagnostic(self):
-        self.assertIn("const GML_ARRAY_COPY_ON_WRITE_ENABLED = false", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "const GML_ARRAY_COPY_ON_WRITE_ENABLED = false",
             'const GML_ARRAY_COPY_ON_WRITE_DIAGNOSTIC = "Legacy GML array copy-on-write mode is not supported by GM2Godot"',
-            GML_RUNTIME_SCRIPT,
+            "if GML_ARRAY_COPY_ON_WRITE_ENABLED:",
+            "return gml_error(GML_ARRAY_COPY_ON_WRITE_DIAGNOSTIC)",
         )
-        self.assertIn("if GML_ARRAY_COPY_ON_WRITE_ENABLED:", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_error(GML_ARRAY_COPY_ON_WRITE_DIAGNOSTIC)", GML_RUNTIME_SCRIPT)
 
     def test_runtime_struct_helper_keeps_dictionary_reference(self):
-        self.assertIn("static func gml_struct(fields = {}):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if typeof(fields) != TYPE_DICTIONARY:", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func gml_struct(fields = {}):",
+            "if typeof(fields) != TYPE_DICTIONARY:",
             'return gml_unsupported_type_error("GML struct literal", fields)',
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "if fields[key] is GMLMethod and not fields[key].has_bound_self:",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn("fields[key] = gml_method(fields, fields[key])", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+            "fields[key] = gml_method(fields, fields[key])",
             "GML struct method is missing explicit receiver metadata",
-            GML_RUNTIME_SCRIPT,
+            "return fields",
         )
-        self.assertIn("return fields", GML_RUNTIME_SCRIPT)
         self.assertNotIn("fields.duplicate", GML_RUNTIME_SCRIPT)
 
     def test_runtime_enum_helper_wraps_members_as_int64_values(self):
-        self.assertIn("static func gml_enum(fields = {}):", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func gml_enum(fields = {}):",
             'return gml_unsupported_type_error("GML enum declaration", fields)',
-            GML_RUNTIME_SCRIPT,
+            "var enum_fields = {}",
+            "for key in fields.keys():",
+            "enum_fields[key] = gml_int64(fields[key])",
+            "return enum_fields",
         )
-        self.assertIn("var enum_fields = {}", GML_RUNTIME_SCRIPT)
-        self.assertIn("for key in fields.keys():", GML_RUNTIME_SCRIPT)
-        self.assertIn("enum_fields[key] = gml_int64(fields[key])", GML_RUNTIME_SCRIPT)
-        self.assertIn("return enum_fields", GML_RUNTIME_SCRIPT)
 
     def test_runtime_struct_access_helpers_preserve_gml_missing_member_behavior(self):
-        self.assertIn("static func gml_struct_get(struct_value, member_name):", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_struct_exists(struct_value, member_name):", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_struct_set(struct_value, member_name, value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_struct_remove(struct_value, member_name):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if typeof(struct_value) == TYPE_DICTIONARY:", GML_RUNTIME_SCRIPT)
-        self.assertIn("if struct_value.has(key):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_undefined()", GML_RUNTIME_SCRIPT)
-        self.assertIn("struct_value[key] = value", GML_RUNTIME_SCRIPT)
-        self.assertIn("struct_value.erase(key)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _object_has_property(object_value, property_name):", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func gml_struct_get(struct_value, member_name):",
+            "static func gml_struct_exists(struct_value, member_name):",
+            "static func gml_struct_set(struct_value, member_name, value):",
+            "static func gml_struct_remove(struct_value, member_name):",
+            "if typeof(struct_value) == TYPE_DICTIONARY:",
+            "if struct_value.has(key):",
+            "return gml_undefined()",
+            "struct_value[key] = value",
+            "struct_value.erase(key)",
+            "static func _object_has_property(object_value, property_name):",
             'return gml_unsupported_type_error("GML struct access", struct_value)',
-            GML_RUNTIME_SCRIPT,
         )
 
     def test_runtime_missing_value_helpers_return_undefined(self):
-        self.assertIn("static func gml_variable_struct_get(struct_value, member_name):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_struct_get(struct_value, member_name)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_variable_struct_exists(struct_value, member_name):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_struct_exists(struct_value, member_name)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_variable_struct_set(struct_value, member_name, value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_struct_set(struct_value, member_name, value)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_variable_struct_remove(struct_value, member_name):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_struct_remove(struct_value, member_name)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_variable_struct_get_names(struct_value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_struct_get_names(struct_value)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_variable_struct_names_count(struct_value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_struct_names_count(struct_value)", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_variable_instance_get(instance_value, member_name):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_selector_get(instance_value, member_name)", GML_RUNTIME_SCRIPT)
-        self.assertIn("if targets.is_empty():\n\t\treturn gml_undefined()", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_ds_map_find_value(id_value, key):", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func gml_variable_struct_get(struct_value, member_name):",
+            "return gml_struct_get(struct_value, member_name)",
+            "static func gml_variable_struct_exists(struct_value, member_name):",
+            "return gml_struct_exists(struct_value, member_name)",
+            "static func gml_variable_struct_set(struct_value, member_name, value):",
+            "return gml_struct_set(struct_value, member_name, value)",
+            "static func gml_variable_struct_remove(struct_value, member_name):",
+            "return gml_struct_remove(struct_value, member_name)",
+            "static func gml_variable_struct_get_names(struct_value):",
+            "return gml_struct_get_names(struct_value)",
+            "static func gml_variable_struct_names_count(struct_value):",
+            "return gml_struct_names_count(struct_value)",
+            "static func gml_variable_instance_get(instance_value, member_name):",
+            "return gml_selector_get(instance_value, member_name)",
+            "if targets.is_empty():\n\t\treturn gml_undefined()",
+            "static func gml_ds_map_find_value(id_value, key):",
             "var stored_key = _gml_ds_map_find_internal_key(resolved_map, key)",
-            GML_RUNTIME_SCRIPT,
+            "return resolved_map[stored_key]",
+            "static func gml_ds_map_set(id_value, key, value):",
+            "return _gml_ds_map_set_value(ds, key, value)",
         )
-        self.assertIn("return resolved_map[stored_key]", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_ds_map_set(id_value, key, value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return _gml_ds_map_set_value(ds, key, value)", GML_RUNTIME_SCRIPT)
         self.assertNotIn("resolved_map.get(", GML_RUNTIME_SCRIPT)
 
     def test_runtime_ds_accessors_treat_destroyed_handles_consistently(self):
-        self.assertIn(
+        self._assert_runtime_contains(
             "static func _gml_resolve_ds_map(map_value):\n"
             "\tif is_handle(map_value) or is_numeric(map_value) or is_string(map_value):\n"
             "\t\treturn gml_handle_resolve_for_kind(GML_DS_MAP_HANDLE_KIND, map_value)",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "static func _gml_resolve_ds_list(id_value):\n"
             "\tif is_handle(id_value) or is_numeric(id_value) or is_string(id_value):\n"
             "\t\treturn gml_handle_resolve_for_kind(GML_DS_LIST_HANDLE_KIND, id_value)",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "static func _gml_resolve_ds_grid(id_value):\n"
             "\tif is_handle(id_value) or is_numeric(id_value) or is_string(id_value):\n"
             "\t\treturn gml_handle_resolve_for_kind(GML_DS_GRID_HANDLE_KIND, id_value)",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "static func gml_ds_map_set(id_value, key, value):\n"
             "\tvar ds = _gml_resolve_ds_map(id_value)\n"
             "\tif ds is Dictionary:\n"
             "\t\treturn _gml_ds_map_set_value(ds, key, value)\n"
             "\treturn gml_undefined()",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "static func gml_ds_map_find_value(id_value, key):\n"
             "\tvar resolved_map = _gml_resolve_ds_map(id_value)\n"
             "\tif resolved_map is Dictionary:\n"
@@ -2736,32 +2544,27 @@ class TestGMLRuntimeScript(unittest.TestCase):
             "\t\t\treturn resolved_map[stored_key]\n"
             "\t\treturn gml_undefined()\n"
             "\treturn gml_undefined()",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "static func gml_ds_list_set(id_value, pos, value):\n"
             "\tvar ds = _gml_resolve_ds_list(id_value)\n"
             "\tvar idx = _to_int64_value(pos)\n"
             "\tif ds is Dictionary:",
-            GML_RUNTIME_SCRIPT,
+            "\t\t\treturn value\n\treturn gml_undefined()",
         )
-        self.assertIn("\t\t\treturn value\n\treturn gml_undefined()", GML_RUNTIME_SCRIPT)
 
     def test_runtime_preserves_undefined_value_model(self):
-        self.assertIn("class GMLUndefined:", GML_RUNTIME_SCRIPT)
-        self.assertIn("static var _gml_undefined = GMLUndefined.new()", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_undefined():\n\treturn _gml_undefined", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func is_undefined(value):\n\treturn typeof(value) == TYPE_OBJECT and is_instance_valid(value) and value is GMLUndefined", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_undefined(left) or is_undefined(right):\n\t\treturn is_undefined(left) and is_undefined(right)", GML_RUNTIME_SCRIPT)
-        self.assertIn("\tif is_undefined(value):\n\t\treturn GML_TYPE_UNDEFINED\n\tif value == null:\n\t\treturn GML_TYPE_NULL", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_string(value):\n\tif is_undefined(value):\n\t\treturn GML_TYPE_UNDEFINED", GML_RUNTIME_SCRIPT)
-        self.assertIn("\tif is_undefined(value):\n\t\treturn false\n\tif is_ptr(value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if targets.is_empty():\n\t\treturn gml_undefined()", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "class GMLUndefined:",
+            "static var _gml_undefined = GMLUndefined.new()",
+            "static func gml_undefined():\n\treturn _gml_undefined",
+            "static func is_undefined(value):\n\treturn typeof(value) == TYPE_OBJECT and is_instance_valid(value) and value is GMLUndefined",
+            "if is_undefined(left) or is_undefined(right):\n\t\treturn is_undefined(left) and is_undefined(right)",
+            "\tif is_undefined(value):\n\t\treturn GML_TYPE_UNDEFINED\n\tif value == null:\n\t\treturn GML_TYPE_NULL",
+            "static func gml_string(value):\n\tif is_undefined(value):\n\t\treturn GML_TYPE_UNDEFINED",
+            "\tif is_undefined(value):\n\t\treturn false\n\tif is_ptr(value):",
+            "if targets.is_empty():\n\t\treturn gml_undefined()",
             "if not is_undefined(stored_key):\n\t\t\treturn resolved_map[stored_key]",
-            GML_RUNTIME_SCRIPT,
+            "return gml_undefined()",
         )
-        self.assertIn("return gml_undefined()", GML_RUNTIME_SCRIPT)
 
     def test_runtime_instance_variable_helpers_resolve_instances_and_invalid_ids(self):
         self.assertIn("static func gml_variable_instance_exists(instance_value, member_name):", GML_RUNTIME_SCRIPT)
@@ -2836,28 +2639,18 @@ class TestGMLRuntimeScript(unittest.TestCase):
         self.assertIn("return false", GML_RUNTIME_SCRIPT)
 
     def test_runtime_script_registry_helpers_lazy_load_generated_registry(self):
-        self.assertIn('const GML_SCRIPT_REGISTRY_PATH = "res://gm2godot/gml_script_registry.gd"', GML_RUNTIME_SCRIPT)
-        self.assertIn("static var _gml_script_registry_loaded = false", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            'const GML_SCRIPT_REGISTRY_PATH = "res://gm2godot/gml_script_registry.gd"',
+            "static var _gml_script_registry_loaded = false",
             "static var _gml_script_registry_initializers_running = false",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "static var _gml_script_registry_initializers_complete = false",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn("static var _gml_script_registry = {}", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _gml_script_registry_ensure_loaded():", GML_RUNTIME_SCRIPT)
-        self.assertIn("ResourceLoader.exists(GML_SCRIPT_REGISTRY_PATH)", GML_RUNTIME_SCRIPT)
-        self.assertIn("gml_script_registry_set(registry_script.gml_script_registry_entries())", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_script_registry_entries():", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+            "static var _gml_script_registry = {}",
+            "static func _gml_script_registry_ensure_loaded():",
+            "ResourceLoader.exists(GML_SCRIPT_REGISTRY_PATH)",
+            "gml_script_registry_set(registry_script.gml_script_registry_entries())",
+            "static func gml_script_registry_entries():",
             'var initializer: Variant = entry.get("initializer", null)',
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "if is_method(initializer) and not initializers.has(initializer):",
-            GML_RUNTIME_SCRIPT,
         )
         self.assertLess(
             GML_RUNTIME_SCRIPT.index("gml_script_register(\n", GML_RUNTIME_SCRIPT.index("static func gml_script_registry_set")),
@@ -3169,59 +2962,51 @@ class TestGMLRuntimeScript(unittest.TestCase):
         self.assertIn("return gml_selector_get_names(struct_value)", GML_RUNTIME_SCRIPT)
 
     def test_runtime_struct_foreach_invokes_callback_for_visible_members(self):
-        self.assertIn("static func gml_struct_foreach(", GML_RUNTIME_SCRIPT)
-        self.assertIn("if not is_struct(struct_value):", GML_RUNTIME_SCRIPT)
-        self.assertIn('return gml_unsupported_type_error("GML struct_foreach", struct_value)', GML_RUNTIME_SCRIPT)
-        self.assertIn("var resolved_callback = callback", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func gml_struct_foreach(",
+            "if not is_struct(struct_value):",
+            'return gml_unsupported_type_error("GML struct_foreach", struct_value)',
+            "var resolved_callback = callback",
             "resolved_callback = _gml_script_resolve(resolved_callback)",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             'return gml_unsupported_type_error("GML struct_foreach callback", callback)',
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn("for member_name in gml_struct_get_names(struct_value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("var member_value = gml_struct_get(struct_value, member_name)", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+            "for member_name in gml_struct_get_names(struct_value):",
+            "var member_value = gml_struct_get(struct_value, member_name)",
             "gml_call_value(\n"
             "\t\t\tresolved_callback,\n"
             "\t\t\t[member_name, member_value],\n"
             "\t\t\tcaller_self,\n"
             "\t\t\tcaller_other",
-            GML_RUNTIME_SCRIPT,
+            "return null",
         )
-        self.assertIn("return null", GML_RUNTIME_SCRIPT)
 
     def test_runtime_static_helpers_track_static_chain_relationships(self):
         self.assertIn("static var _gml_static_root = {}", GML_RUNTIME_SCRIPT)
         self.assertIn("static var _gml_static_functions = {}", GML_RUNTIME_SCRIPT)
         self.assertIn("static var _gml_static_named_scopes = {}", GML_RUNTIME_SCRIPT)
         self.assertNotIn("_gml_static_registry", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_static_get(value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _gml_static_function_key(value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if value is GMLMethod:\n\t\treturn value.function_value", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_numeric(value) and _gml_script_entry(value) != null:", GML_RUNTIME_SCRIPT)
-        self.assertIn("return _gml_static_ensure(function_key)", GML_RUNTIME_SCRIPT)
-        self.assertIn('return gml_unsupported_type_error("GML static_get", value)', GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_same(value, _gml_static_root):\n\t\t\treturn gml_undefined()", GML_RUNTIME_SCRIPT)
-        self.assertIn("var static_struct = value.get(GML_STATIC_LINK_KEY)", GML_RUNTIME_SCRIPT)
-        self.assertIn("return _gml_static_root if static_struct == null else static_struct", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_static_set(struct_value, static_struct):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if struct_value is GMLMethod:\n\t\treturn null", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func gml_static_get(value):",
+            "static func _gml_static_function_key(value):",
+            "if value is GMLMethod:\n\t\treturn value.function_value",
+            "if is_numeric(value) and _gml_script_entry(value) != null:",
+            "return _gml_static_ensure(function_key)",
+            'return gml_unsupported_type_error("GML static_get", value)',
+            "if is_same(value, _gml_static_root):\n\t\t\treturn gml_undefined()",
+            "var static_struct = value.get(GML_STATIC_LINK_KEY)",
+            "return _gml_static_root if static_struct == null else static_struct",
+            "static func gml_static_set(struct_value, static_struct):",
+            "if struct_value is GMLMethod:\n\t\treturn null",
             "if is_method(struct_value):\n\t\treturn gml_unsupported_type_error(\"GML static_set\", struct_value)",
-            GML_RUNTIME_SCRIPT,
+            'return gml_unsupported_type_error("GML static_set static struct", static_struct)',
+            "struct_value[GML_STATIC_LINK_KEY] = static_struct",
+            "static func gml_static_scope(scope_id):",
+            "static func gml_static_bind(value, scope_id, constructor_name = \"\"):",
+            "static func gml_static_initialize(static_struct, initializers):",
+            "static_struct[GML_STATIC_INITIALIZED_KEY] = true",
+            "static func _gml_static_ensure(function_key):",
+            "static func _gml_static_new_struct(constructor_name = \"\"):",
+            "var static_struct = {GML_STATIC_LINK_KEY: _gml_static_root}",
         )
-        self.assertIn('return gml_unsupported_type_error("GML static_set static struct", static_struct)', GML_RUNTIME_SCRIPT)
-        self.assertIn("struct_value[GML_STATIC_LINK_KEY] = static_struct", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_static_scope(scope_id):", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_static_bind(value, scope_id, constructor_name = \"\"):", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_static_initialize(static_struct, initializers):", GML_RUNTIME_SCRIPT)
-        self.assertIn("static_struct[GML_STATIC_INITIALIZED_KEY] = true", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _gml_static_ensure(function_key):", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _gml_static_new_struct(constructor_name = \"\"):", GML_RUNTIME_SCRIPT)
-        self.assertIn("var static_struct = {GML_STATIC_LINK_KEY: _gml_static_root}", GML_RUNTIME_SCRIPT)
 
     def test_runtime_static_links_are_hidden_members_of_a_struct(self):
         # A struct made by new reaches its static struct through a member of its
@@ -3280,14 +3065,13 @@ class TestGMLRuntimeScript(unittest.TestCase):
     def test_runtime_constructor_chain_joins_the_running_constructor_to_its_parent(self):
         # Square : Rect : Shape: Rect's static struct is the child of Shape's,
         # not the static struct of the struct being built.
-        self.assertIn("static var _gml_constructor_stack = []", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static var _gml_constructor_stack = []",
             "_gml_constructor_stack.append(constructor.function_value)\n"
             "\tvar result = constructor.function_value.callv(call_args)\n"
             "\t_gml_constructor_stack.pop_back()",
-            GML_RUNTIME_SCRIPT,
+            "child_static = _gml_static_ensure(_gml_constructor_stack[-1])",
         )
-        self.assertIn("child_static = _gml_static_ensure(_gml_constructor_stack[-1])", GML_RUNTIME_SCRIPT)
 
     def test_runtime_hashes_struct_member_names_with_documented_vectors(self):
         self.assertEqual(fnv1a32(""), 2166136261)
@@ -3331,19 +3115,15 @@ class TestGMLRuntimeScript(unittest.TestCase):
         self.assertIn("return str(value)", GML_RUNTIME_SCRIPT)
 
     def test_runtime_variable_clone_preserves_documented_depth_behavior(self):
-        self.assertIn("static func gml_variable_clone(value, depth = 128):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return _gml_clone_value(value, max(0, int(_to_real(depth))))", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _gml_clone_value(value, depth, owners = null):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_handle(value):\n\t\treturn value", GML_RUNTIME_SCRIPT)
-        self.assertIn("if value_type == TYPE_ARRAY:", GML_RUNTIME_SCRIPT)
-        self.assertIn("if value_type == TYPE_DICTIONARY:\n\t\treturn _gml_clone_struct(value, depth, owners)", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func gml_variable_clone(value, depth = 128):",
+            "return _gml_clone_value(value, max(0, int(_to_real(depth))))",
+            "static func _gml_clone_value(value, depth, owners = null):",
+            "if is_handle(value):\n\t\treturn value",
+            "if value_type == TYPE_ARRAY:",
+            "if value_type == TYPE_DICTIONARY:\n\t\treturn _gml_clone_struct(value, depth, owners)",
             "array_clone.append(_gml_clone_value(element, depth - 1, owners) if depth > 0 else element)",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "clone[key] = _gml_clone_value(member, depth - 1, owners) if depth > 0 else member",
-            GML_RUNTIME_SCRIPT,
         )
         self.assertNotIn(".duplicate(", GML_RUNTIME_SCRIPT)
         self.assertIn("return value", GML_RUNTIME_SCRIPT)
@@ -3365,16 +3145,15 @@ class TestGMLRuntimeScript(unittest.TestCase):
         self.assertIn("return GML_TYPE_INT64", GML_RUNTIME_SCRIPT)
 
     def test_runtime_converts_supported_int64_inputs(self):
-        self.assertIn("static func gml_int64(value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_int64(value):\n\t\treturn GMLInt64.new(value.value)", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_ptr(value):\n\t\treturn GMLInt64.new(value.value)", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_string(value):\n\t\tvar int64_value = _gml_string_to_int64(value)", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_undefined(int64_value):\n\t\t\treturn int64_value", GML_RUNTIME_SCRIPT)
-        self.assertIn("return GMLInt64.new(int64_value)", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_number(value):\n\t\treturn GMLInt64.new(value)", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func gml_int64(value):",
+            "if is_int64(value):\n\t\treturn GMLInt64.new(value.value)",
+            "if is_ptr(value):\n\t\treturn GMLInt64.new(value.value)",
+            "if is_string(value):\n\t\tvar int64_value = _gml_string_to_int64(value)",
+            "if is_undefined(int64_value):\n\t\t\treturn int64_value",
+            "return GMLInt64.new(int64_value)",
+            "if is_number(value):\n\t\treturn GMLInt64.new(value)",
             'return gml_unsupported_type_error("GML int64 conversion", value)',
-            GML_RUNTIME_SCRIPT,
         )
 
     def test_runtime_preserves_int64_arithmetic_results(self):
@@ -3413,14 +3192,10 @@ class TestGMLRuntimeScript(unittest.TestCase):
     def test_runtime_checks_int32_range_over_whole_numbers(self):
         # is_int32 is the runner's `~~x === x`: a whole number in the int32
         # range, whether Godot holds it as an int or a float.
-        self.assertIn("static func is_int32(value):", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func is_int32(value):",
             "if value_type == TYPE_FLOAT:\n\t\treturn value >= -2147483648.0 and value <= 2147483647.0 and value == floor(value)",
-            GML_RUNTIME_SCRIPT,
-        )
-        self.assertIn(
             "static func _is_godot_int32(value):\n\treturn typeof(value) == TYPE_INT and value >= -2147483648 and value <= 2147483647",
-            GML_RUNTIME_SCRIPT,
         )
 
     def test_runtime_special_numeric_predicates_only_accept_real_numbers(self):
@@ -3446,18 +3221,17 @@ class TestGMLRuntimeScript(unittest.TestCase):
         self.assertIn("static func _to_int64_value(value):", GML_RUNTIME_SCRIPT)
 
     def test_runtime_handles_string_conversion_and_concat_deliberately(self):
-        self.assertIn("static func is_string(value):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return value_type == TYPE_STRING or value_type == TYPE_STRING_NAME", GML_RUNTIME_SCRIPT)
-        self.assertIn("if is_string(right):\n\t\tif is_string(left):", GML_RUNTIME_SCRIPT)
-        self.assertIn("return str(left) + str(right)", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_string(left) + str(right)", GML_RUNTIME_SCRIPT)
-        self.assertIn(
+        self._assert_runtime_contains(
+            "static func is_string(value):",
+            "return value_type == TYPE_STRING or value_type == TYPE_STRING_NAME",
+            "if is_string(right):\n\t\tif is_string(left):",
+            "return str(left) + str(right)",
+            "return gml_string(left) + str(right)",
             'if is_string(left):\n\t\treturn gml_unsupported_binary_type_error("GML add", left, right)',
-            GML_RUNTIME_SCRIPT,
+            "if is_string(right):\n\t\tif is_number(left):",
+            'return _gml_repeat_string(str(right), _to_real(left), "GML multiply")',
+            'return "true" if value else "false"',
         )
-        self.assertIn("if is_string(right):\n\t\tif is_number(left):", GML_RUNTIME_SCRIPT)
-        self.assertIn('return _gml_repeat_string(str(right), _to_real(left), "GML multiply")', GML_RUNTIME_SCRIPT)
-        self.assertIn('return "true" if value else "false"', GML_RUNTIME_SCRIPT)
 
     def test_runtime_type_table_errors_are_centralized(self):
         self.assertIn('return gml_unsupported_binary_type_error("GML add", left, right)', GML_RUNTIME_SCRIPT)
@@ -3472,86 +3246,62 @@ class TestGMLRuntimeScript(unittest.TestCase):
         self.assertIn("return gml_error(", GML_RUNTIME_SCRIPT)
 
     def test_runtime_centralizes_error_reporting(self):
-        self.assertIn("static func gml_error(message):", GML_RUNTIME_SCRIPT)
-        self.assertIn("push_error", GML_RUNTIME_SCRIPT)
-        self.assertIn("return gml_undefined()", GML_RUNTIME_SCRIPT)
+        self._assert_runtime_contains("static func gml_error(message):", "push_error", "return gml_undefined()")
 
     def test_runtime_contains_flex_panel_compatibility_helpers(self):
-        self.assertIn("static func gml_flexpanel_create_node", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_flexpanel_calculate_layout", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_flexpanel_node_style_set_width", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_flexpanel_wrap", GML_RUNTIME_SCRIPT)
+        self._assert_runtime_functions(
+            "gml_flexpanel_create_node", "gml_flexpanel_calculate_layout", "gml_flexpanel_node_style_set_width",
+            "gml_flexpanel_wrap",
+        )
         self.assertIn("GM2Godot Flex Panel compatibility runtime", GML_RUNTIME_SCRIPT)
 
     def test_runtime_contains_os_debug_gc_compatibility_helpers(self):
-        self.assertIn("static func gml_os_type", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_show_debug_message_ext", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_clipboard_has_text", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_clipboard_get_text", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_clipboard_set_text", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func _gml_clipboard_warn_unavailable", GML_RUNTIME_SCRIPT)
+        self._assert_runtime_functions(
+            "gml_os_type", "gml_show_debug_message_ext", "gml_clipboard_has_text", "gml_clipboard_get_text",
+            "gml_clipboard_set_text", "_gml_clipboard_warn_unavailable",
+        )
         self.assertIn("GM2Godot clipboard fallback is active", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_gc_collect", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_weak_ref_create", GML_RUNTIME_SCRIPT)
+        self._assert_runtime_functions("gml_gc_collect", "gml_weak_ref_create")
         self.assertIn('if key == "os_type":', GML_RUNTIME_SCRIPT)
         self.assertIn('if key == "fps_real":', GML_RUNTIME_SCRIPT)
         self.assertIn('return gml_date_current_field(key.trim_prefix("current_"))', GML_RUNTIME_SCRIPT)
         self.assertIn("static func gml_string_hash_to_newline", GML_RUNTIME_SCRIPT)
 
     def test_runtime_contains_tcc_strict_validation_helpers(self):
-        self.assertIn("static func gml_gamepad_set_color", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_game_set_speed", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_window_set_cursor", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_draw_circle_color", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_sprite_get_width", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_sprite_get_height", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_sprite_set_offset", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_sprite_delete", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_admob_extension_call", GML_RUNTIME_SCRIPT)
+        self._assert_runtime_functions(
+            "gml_gamepad_set_color", "gml_game_set_speed", "gml_window_set_cursor", "gml_draw_circle_color",
+            "gml_sprite_get_width", "gml_sprite_get_height", "gml_sprite_set_offset", "gml_sprite_delete",
+            "gml_admob_extension_call",
+        )
 
     def test_runtime_contains_particle_compatibility_helpers(self):
         self.assertIn("const GML_PARTICLE_SYSTEM_HANDLE_KIND", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_part_system_create", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_part_system_create_layer", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_part_system_depth", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_part_system_position", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_part_type_create", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_part_type_size", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_part_type_colour3", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_part_emitter_create", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_part_emitter_region", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_part_emitter_relative", GML_RUNTIME_SCRIPT)
+        self._assert_runtime_functions(
+            "gml_part_system_create", "gml_part_system_create_layer", "gml_part_system_depth",
+            "gml_part_system_position", "gml_part_type_create", "gml_part_type_size", "gml_part_type_colour3",
+            "gml_part_emitter_create", "gml_part_emitter_region", "gml_part_emitter_relative",
+        )
         self.assertIn("GPUParticles2D.new()", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_part_particles_create", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_part_emitter_burst", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_part_emitter_stream", GML_RUNTIME_SCRIPT)
+        self._assert_runtime_functions("gml_part_particles_create", "gml_part_emitter_burst", "gml_part_emitter_stream")
 
     def test_runtime_contains_platform_service_compatibility_helpers(self):
-        self.assertIn("static func gml_platform_service_register", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_platform_service_contracts", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_platform_service_dispatch_async", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_platform_service_call", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_platform_service_unsupported", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_extension_async_schema_register", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_extension_async_schema", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_extension_async_dispatch", GML_RUNTIME_SCRIPT)
-        self.assertIn('"steam_set_achievement"', GML_RUNTIME_SCRIPT)
-        self.assertIn('"push_notifications"', GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_steam_is_initialized", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_browser_input_capture", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_url_open", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_xboxlive_user_is_signed_in", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_wallpaper_set_config", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_cloud_synchronise", GML_RUNTIME_SCRIPT)
-        self.assertIn('if key == "browser_width":', GML_RUNTIME_SCRIPT)
-        self.assertIn('if key == "webgl_enabled":', GML_RUNTIME_SCRIPT)
+        self._assert_runtime_functions(
+            "gml_platform_service_register", "gml_platform_service_contracts",
+            "gml_platform_service_dispatch_async", "gml_platform_service_call", "gml_platform_service_unsupported",
+            "gml_extension_async_schema_register", "gml_extension_async_schema", "gml_extension_async_dispatch",
+        )
+        self._assert_runtime_contains('"steam_set_achievement"', '"push_notifications"')
+        self._assert_runtime_functions(
+            "gml_steam_is_initialized", "gml_browser_input_capture", "gml_url_open",
+            "gml_xboxlive_user_is_signed_in", "gml_wallpaper_set_config", "gml_cloud_synchronise",
+        )
+        self._assert_runtime_contains('if key == "browser_width":', 'if key == "webgl_enabled":')
 
     def test_runtime_contains_async_queue_lifecycle_helpers(self):
         self.assertIn("static var _gml_async_queue = []", GML_RUNTIME_SCRIPT)
         self.assertIn("const GML_ASYNC_PAYLOAD_SCHEMAS", GML_RUNTIME_SCRIPT)
         self.assertIn('"lifetime": "async_load is set only while', GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_async_enqueue_from_signal", GML_RUNTIME_SCRIPT)
-        self.assertIn("static func gml_async_queue_flush", GML_RUNTIME_SCRIPT)
+        self._assert_runtime_functions("gml_async_enqueue_from_signal", "gml_async_queue_flush")
         self.assertIn('"_on_async_http"', GML_RUNTIME_SCRIPT)
         self.assertIn("static func gml_async_dispatch_unsupported", GML_RUNTIME_SCRIPT)
 

@@ -1,7 +1,6 @@
 import copy
 import json
 import os
-import shutil
 import sys
 import tempfile
 import unittest
@@ -19,6 +18,7 @@ from src.conversion.resource_index import (
     IndexedRoom,
 )
 from src.conversion.type_defs import LogCallback, StrPath
+from tests.converter_test_support import ProjectDirectoryCase, diagnostics_for
 
 
 def _write_file(path: str, content: str) -> None:
@@ -119,16 +119,7 @@ def _make_extension_yy(name: str) -> str:
     ).format(name=name)
 
 
-class TestGameMakerResourceIndex(unittest.TestCase):
-    def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
+class TestGameMakerResourceIndex(ProjectDirectoryCase):
     def _build_index(
         self,
         diagnostics: DiagnosticCollector | None = None,
@@ -423,11 +414,7 @@ class TestGameMakerResourceIndex(unittest.TestCase):
             ),
             self.logs,
         )
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, "TestProject.yyp")
         self.assertEqual(rejected[0].resource, "s_escape")
@@ -457,11 +444,7 @@ class TestGameMakerResourceIndex(unittest.TestCase):
         index = self._build_index(diagnostics)
 
         self.assertIsNone(index.get_resource("sprites", "s_cross"))
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, "TestProject.yyp")
         self.assertEqual(rejected[0].resource, "s_cross")
@@ -494,11 +477,7 @@ class TestGameMakerResourceIndex(unittest.TestCase):
         index = self._build_index(diagnostics)
 
         self.assertIsNone(index.get_resource("sprites", "s_json"))
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertIn(".yy metadata file", rejected[0].message)
         self.assertEqual(rejected[0].source_path, "TestProject.yyp")
@@ -616,11 +595,7 @@ class TestGameMakerResourceIndex(unittest.TestCase):
             ),
             self.logs,
         )
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, "extensions/AdSDK")
         self.assertEqual(
@@ -692,11 +667,7 @@ class TestGameMakerResourceIndex(unittest.TestCase):
         alias = index.get_resource("sprites", "s_alias")
         self.assertIsNotNone(alias)
         self.assertIsNone(index.get_resource("sprites", "s_cross"))
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1, rejected)
         self.assertEqual(rejected[0].source_path, "sprites/s_cross")
         self.assertEqual(rejected[0].resource, "s_cross")
@@ -764,11 +735,7 @@ class TestGameMakerResourceIndex(unittest.TestCase):
         self.assertIsNone(
             index.get_extension_function("cross_family_function")
         )
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1, rejected)
         self.assertEqual(rejected[0].source_path, "extensions/CrossSDK")
         self.assertEqual(rejected[0].resource, "CrossSDK")
@@ -883,11 +850,7 @@ class TestGameMakerResourceIndex(unittest.TestCase):
         safe_room = index.get_room("r_safe")
         assert safe_room is not None
         self.assertEqual(safe_room.creation_code_file, "RoomCreationCode.gml")
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), len(malformed_values), rejected)
         self.assertEqual(
             {diagnostic.resource for diagnostic in rejected},
@@ -1020,11 +983,7 @@ class TestGameMakerResourceIndex(unittest.TestCase):
                 child = index.get_room(child_name)
                 assert child is not None
                 self.assertEqual(child.creation_code_file, "")
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), len(cases), rejected)
         self.assertEqual(
             {diagnostic.resource for diagnostic in rejected},
@@ -1078,11 +1037,7 @@ class TestGameMakerResourceIndex(unittest.TestCase):
         child = index.get_room(child_name)
         assert child is not None
         self.assertEqual(child.creation_code_file, "")
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1, rejected)
         self.assertEqual(
             rejected[0].source_path,

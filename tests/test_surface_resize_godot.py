@@ -11,9 +11,7 @@ size at once.
 from __future__ import annotations
 
 import json
-import tempfile
 import unittest
-from pathlib import Path
 
 from src.conversion.gml_transpiler_parts.api import transpile_gml_code
 from tests.gamemaker_project_support import (
@@ -24,12 +22,8 @@ from tests.gamemaker_project_support import (
     GameMakerRoom,
     InstanceLayer,
     RoomInstance,
-    add_probe_autoload,
-    convert_gamemaker_project,
-    run_converted_project,
-    write_gamemaker_project,
+    run_project_probe,
 )
-from tests.godot_test_support import find_smoke_godot_binary
 
 _CREATE = """steps = 0;
 global.log = [];
@@ -96,19 +90,7 @@ class TestSurfaceResizeGodot(unittest.TestCase):
         self.assertNotIn("gml_call_named", code)
 
     def test_application_surface_resizes_when_the_next_frame_draws(self) -> None:
-        godot_binary = find_smoke_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
-
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            write_gamemaker_project(root / "gamemaker", _PROJECT)
-            convert_gamemaker_project(root / "gamemaker", root / "godot")
-            add_probe_autoload(root / "godot", _PROBE)
-            result = run_converted_project(godot_binary, root / "godot")
-            output = result.stdout + result.stderr
-
-        self.assertEqual(result.returncode, 0, output)
+        output = run_project_probe(self, _PROJECT, _PROBE)
         self.assertNotIn("SCRIPT ERROR", output)
         self.assertNotIn("GML runtime error", output)
         lines = [line for line in output.splitlines() if line.startswith("RESIZE_RESULTS ")]

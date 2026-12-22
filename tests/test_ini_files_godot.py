@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from src.conversion.gml_runtime import write_gml_runtime
-from tests.godot_test_support import find_smoke_godot_binary, write_fixture_text
+from tests.godot_test_support import find_smoke_godot_binary, smoke_scene_text, write_fixture_text
 
 # INI text as GameMaker writes it and as people write it by hand: quoted and
 # unquoted values, comments, a value holding a double quote, JSON, a UTF-8
@@ -127,16 +127,7 @@ _SMOKE = textwrap.dedent(
     """
 )
 
-_SCENE = textwrap.dedent(
-    """\
-    [gd_scene load_steps=2 format=3]
-
-    [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-    [node name="Smoke" type="Node"]
-    script = ExtResource("smoke_script")
-    """
-)
+_SCENE = smoke_scene_text("Node")
 
 
 class TestIniFilesGodot(unittest.TestCase):

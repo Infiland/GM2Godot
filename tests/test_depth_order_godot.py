@@ -13,7 +13,6 @@ import os
 import re
 import subprocess
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 
@@ -28,6 +27,7 @@ from src.conversion.script_generator import ObjectRuntimeConfig, generate_script
 from tests.godot_test_support import (
     find_smoke_godot_binary as _find_godot_binary,
     write_fixture_text as _write_text,
+    write_object_scene,
 )
 
 # Room layers in .yy order (lowest depth first), as the room editor lists them.
@@ -82,19 +82,6 @@ _OBJECTS: dict[str, dict[str, str]] = {
 _EVENTS = {"_ready": (0, 0), "_on_draw": (8, 0), "_on_clean_up": (12, 0)}
 
 
-def _object_scene(name: str) -> str:
-    return textwrap.dedent(
-        f"""\
-        [gd_scene load_steps=2 format=3]
-
-        [ext_resource type="Script" path="res://objects/{name}/{name}.gd" id="1"]
-
-        [node name="{name}" type="Node2D"]
-        script = ExtResource("1")
-        """
-    )
-
-
 def _write_objects(project_dir: Path) -> None:
     entries: list[AssetRegistryEntry] = []
     for index, (name, sources) in enumerate(_OBJECTS.items()):
@@ -108,9 +95,7 @@ def _write_objects(project_dir: Path) -> None:
             instance_variables=set(),
             object_runtime=ObjectRuntimeConfig(object_name=name),
         )
-        object_dir = project_dir / "objects" / name
-        _write_text(object_dir / f"{name}.gd", script)
-        _write_text(object_dir / f"{name}.tscn", _object_scene(name))
+        write_object_scene(project_dir, name, script)
         entries.append(
             AssetRegistryEntry(
                 id=100 + index,

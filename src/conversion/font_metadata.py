@@ -1,42 +1,33 @@
 """Pure font metadata capture with separate legacy consumer projections."""
 
+from builtins import str as _python_string
 from dataclasses import dataclass, field
 
 from src.conversion.json_fields import (
-    MISSING,
+    CapturedJsonField,
     JsonFieldError,
-    JsonMissing,
-    field_value,
+    capture_field,
     required_object,
     required_string,
 )
-from src.conversion.json_values import JsonObject, JsonValue
-
-
-@dataclass(frozen=True)
-class _CapturedFontField:
-    present: bool = False
-    value: JsonValue = None
-
-    @property
-    def state(self) -> JsonValue | JsonMissing:
-        return self.value if self.present else MISSING
+from src.conversion.json_values import (
+    JsonObject,
+    coerce_json_float as _python_float,
+    coerce_json_int as _python_int,
+    empty_json_object,
+)
 
 
 @dataclass(frozen=True)
 class _FontConversionInputs:
-    font_name: _CapturedFontField = field(default_factory=_CapturedFontField)
-    name: _CapturedFontField = field(default_factory=_CapturedFontField)
-    size: _CapturedFontField = field(default_factory=_CapturedFontField)
-    bold: _CapturedFontField = field(default_factory=_CapturedFontField)
-    italic: _CapturedFontField = field(default_factory=_CapturedFontField)
-    anti_alias: _CapturedFontField = field(default_factory=_CapturedFontField)
-    include_ttf: _CapturedFontField = field(default_factory=_CapturedFontField)
-    ttf_name: _CapturedFontField = field(default_factory=_CapturedFontField)
-
-
-def _empty_json_object() -> JsonObject:
-    return {}
+    font_name: CapturedJsonField = field(default_factory=CapturedJsonField)
+    name: CapturedJsonField = field(default_factory=CapturedJsonField)
+    size: CapturedJsonField = field(default_factory=CapturedJsonField)
+    bold: CapturedJsonField = field(default_factory=CapturedJsonField)
+    italic: CapturedJsonField = field(default_factory=CapturedJsonField)
+    anti_alias: CapturedJsonField = field(default_factory=CapturedJsonField)
+    include_ttf: CapturedJsonField = field(default_factory=CapturedJsonField)
+    ttf_name: CapturedJsonField = field(default_factory=CapturedJsonField)
 
 
 @dataclass(frozen=True)
@@ -47,7 +38,7 @@ class GameMakerFontMetadata:
     italic: bool = False
     include_ttf: bool = False
     parent_path: str = ""
-    raw_data: JsonObject = field(default_factory=_empty_json_object)
+    raw_data: JsonObject = field(default_factory=empty_json_object)
     source_context: str = field(default="", repr=False, compare=False)
     _conversion_inputs: _FontConversionInputs = field(
         default_factory=_FontConversionInputs, repr=False, compare=False
@@ -57,14 +48,14 @@ class GameMakerFontMetadata:
         """Apply the legacy conversions to this record's private capture."""
         inputs = self._conversion_inputs
         return FontConversionFields(
-            font_name=_python_string(_required_conversion_value(inputs.font_name, "fontName")),
-            name=_python_string(_required_conversion_value(inputs.name, "name")),
-            size=_python_float(_optional_conversion_value(inputs.size, 12.0)),
-            bold=bool(_optional_conversion_value(inputs.bold, False)),
-            italic=bool(_optional_conversion_value(inputs.italic, False)),
-            anti_alias=_python_int(_optional_conversion_value(inputs.anti_alias, 0)),
-            include_ttf=bool(_optional_conversion_value(inputs.include_ttf, False)),
-            ttf_name=_python_string(_optional_conversion_value(inputs.ttf_name, "")),
+            font_name=_python_string(inputs.font_name.required("fontName")),
+            name=_python_string(inputs.name.required("name")),
+            size=_python_float(inputs.size.value_or(12.0)),
+            bold=bool(inputs.bold.value_or(False)),
+            italic=bool(inputs.italic.value_or(False)),
+            anti_alias=_python_int(inputs.anti_alias.value_or(0)),
+            include_ttf=bool(inputs.include_ttf.value_or(False)),
+            ttf_name=_python_string(inputs.ttf_name.value_or("")),
         )
 
 
@@ -80,13 +71,6 @@ class FontConversionFields:
     ttf_name: str
 
 
-def _capture_font_field(data: JsonObject, key: str) -> _CapturedFontField:
-    value = field_value(data, key)
-    if isinstance(value, JsonMissing):
-        return _CapturedFontField()
-    return _CapturedFontField(present=True, value=value)
-
-
 def _summary_string(data: JsonObject, *, source_context: str) -> str:
     try:
         return required_string(data, "fontName", source_path=source_context)
@@ -94,12 +78,12 @@ def _summary_string(data: JsonObject, *, source_context: str) -> str:
         return ""
 
 
-def _summary_number(value: _CapturedFontField) -> int | float:
+def _summary_number(value: CapturedJsonField) -> int | float:
     state = value.state
     return state if isinstance(state, (int, float)) else 0.0
 
 
-def _summary_boolean(value: _CapturedFontField) -> bool:
+def _summary_boolean(value: CapturedJsonField) -> bool:
     return bool(value.value) if value.present else False
 
 
@@ -114,14 +98,14 @@ def _parent_path(data: JsonObject, *, source_context: str) -> str:
 def parse_gamemaker_font_metadata(data: JsonObject, *, source_context: str) -> GameMakerFontMetadata:
     """Capture validated JSON without potentially failing converter coercions."""
     inputs = _FontConversionInputs(
-        font_name=_capture_font_field(data, "fontName"),
-        name=_capture_font_field(data, "name"),
-        size=_capture_font_field(data, "size"),
-        bold=_capture_font_field(data, "bold"),
-        italic=_capture_font_field(data, "italic"),
-        anti_alias=_capture_font_field(data, "AntiAlias"),
-        include_ttf=_capture_font_field(data, "includeTTF"),
-        ttf_name=_capture_font_field(data, "TTFName"),
+        font_name=capture_field(data, "fontName"),
+        name=capture_field(data, "name"),
+        size=capture_field(data, "size"),
+        bold=capture_field(data, "bold"),
+        italic=capture_field(data, "italic"),
+        anti_alias=capture_field(data, "AntiAlias"),
+        include_ttf=capture_field(data, "includeTTF"),
+        ttf_name=capture_field(data, "TTFName"),
     )
     return GameMakerFontMetadata(
         font_name=_summary_string(data, source_context=source_context),
@@ -133,36 +117,6 @@ def parse_gamemaker_font_metadata(data: JsonObject, *, source_context: str) -> G
         raw_data=data,
         source_context=source_context,
         _conversion_inputs=inputs,
-    )
-
-
-def _required_conversion_value(value: _CapturedFontField, key: str) -> JsonValue:
-    state = value.state
-    if isinstance(state, JsonMissing):
-        raise KeyError(key)
-    return state
-
-
-def _optional_conversion_value(value: _CapturedFontField, default: JsonValue) -> JsonValue:
-    state = value.state
-    return default if isinstance(state, JsonMissing) else state
-
-
-def _python_string(value: JsonValue) -> str:
-    return str(value)
-
-
-def _python_float(value: JsonValue) -> float:
-    if isinstance(value, (str, int, float)):
-        return float(value)
-    raise TypeError(f"float() argument must be a string or a real number, not '{type(value).__name__}'")
-
-
-def _python_int(value: JsonValue) -> int:
-    if isinstance(value, (str, int, float)):
-        return int(value)
-    raise TypeError(
-        f"int() argument must be a string, a bytes-like object or a real number, not '{type(value).__name__}'"
     )
 
 

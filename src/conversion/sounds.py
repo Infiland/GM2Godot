@@ -5,7 +5,6 @@ import math
 import os
 import shutil
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
 from typing import TypedDict
 
 from src.conversion.asset_output_paths import (
@@ -22,16 +21,14 @@ from src.conversion.generated_paths import (
     generated_subfolder_path,
 )
 from src.conversion.json_values import JsonObject
+from src.conversion.manifest_resources import DeclaredResource, has_malformed_yyp, selected_declarations
 from src.conversion.project_godot import format_godot_string
 from src.conversion.project_manifest import (
-    ProjectManifestDiagnostic,
     load_gamemaker_project_manifest,
 )
 from src.conversion.project_source_paths import (
     ProjectSourcePathError,
-    ResolvedProjectSourcePath,
     resolve_project_filesystem_source_path,
-    validate_project_resource_source_path,
 )
 from src.conversion.sound_metadata import (
     parse_gamemaker_sound_metadata,
@@ -68,15 +65,6 @@ class SoundResult(TypedDict):
     audio_group: str
 
 
-@dataclass(frozen=True)
-class _DeclaredSoundResource:
-    outcome_key: str
-    name: str
-    source_path: str | None
-    owner_source_path: str
-    manifest_field: str | None
-
-
 class SoundConverter(BaseConverter):
     def __init__(self, gm_project_path: StrPath, godot_project_path: StrPath, log_callback: LogCallback = print,
                  progress_callback: ProgressCallback | None = None, conversion_running: ConversionRunning | None = None,
@@ -92,163 +80,29 @@ class SoundConverter(BaseConverter):
 
     def _declared_sound_resources(
         self,
-    ) -> tuple[_DeclaredSoundResource, ...] | None:
+    ) -> tuple[DeclaredResource, ...] | None:
         """Return sounds selected by a valid YYP, including rejected paths."""
         manifest = load_gamemaker_project_manifest(self.gm_project_path)
         self._record_project_manifest_source_path_diagnostics(
             manifest,
             resource_type="sound",
         )
-        if manifest.yyp_path is None or any(
-            diagnostic.code == "GM2GD-PROJECT-YYP-MALFORMED"
-            for diagnostic in manifest.diagnostics
-        ):
+        if manifest.yyp_path is None or has_malformed_yyp(manifest):
             return None
 
-        declared: dict[tuple[str, str], _DeclaredSoundResource] = {}
-        for resource in manifest.find_resources(kind="sounds"):
-            if not resource.name:
-                continue
-            manifest_field = (
-                f"{resource.source.field_path}.id.path"
-                if resource.source is not None and resource.source.field_path
-                else "resources[].id.path"
-            )
-            # A single GameMaker sound can appear more than once in a YYP. The
-            # normalized source path is its stable base-resource identity.
-            identity = ("path", resource.path)
-            declared.setdefault(
-                identity,
-                _DeclaredSoundResource(
-                    outcome_key=resource.path,
-                    name=resource.name,
-                    source_path=resource.path,
-                    owner_source_path=manifest.yyp_path,
-                    manifest_field=manifest_field,
-                ),
-            )
-
-        for diagnostic in manifest.diagnostics:
-            if (
-                diagnostic.code != "GM2GD-SOURCE-PATH-REJECTED"
-                or not diagnostic.resource
-                or not self._manifest_diagnostic_is_sound(diagnostic)
-            ):
-                continue
-            identity = ("rejected", diagnostic.resource)
-            declared.setdefault(
-                identity,
-                _DeclaredSoundResource(
-                    outcome_key=diagnostic.resource,
-                    name=diagnostic.resource,
-                    source_path=None,
-                    owner_source_path=(
-                        diagnostic.source.path
-                        if diagnostic.source is not None
-                        else manifest.yyp_path
-                    ),
-                    manifest_field=(
-                        diagnostic.source.field_path
-                        if diagnostic.source is not None
-                        else None
-                    ),
-                ),
-            )
-
-        return tuple(declared.values())
-
-    @staticmethod
-    def _manifest_diagnostic_is_sound(
-        diagnostic: ProjectManifestDiagnostic,
-    ) -> bool:
-        resource_kind = diagnostic.resource_kind
-        resource_type = diagnostic.resource_type
-        return (
-            isinstance(resource_kind, str)
-            and resource_kind.casefold() == "sounds"
-        ) or (
-            isinstance(resource_type, str)
-            and resource_type.casefold() in {"sound", "gmsound"}
-        )
-
-    def _report_unavailable_declared_sound(
-        self,
-        resource: _DeclaredSoundResource,
-        *,
-        reason: str,
-    ) -> None:
-        message = (
-            "Warning: Skipping manifest-declared GameMaker sound "
-            f"{resource.name!r} because {reason}."
-        )
-        if self.diagnostics is not None:
-            self.diagnostics.add(
-                "warning",
-                "GM2GD-SOUND-SOURCE-UNAVAILABLE",
-                message,
-                source_path=self._diagnostic_source_path(
-                    resource.owner_source_path
-                ),
-                resource=resource.name,
-                resource_type="sound",
-                manifest_entry=resource.manifest_field,
-                workaround=(
-                    "Restore the declared GameMaker sound .yy metadata inside "
-                    "the project root or remove the stale YYP declaration."
-                ),
-            )
-        self._safe_log(message)
+        return selected_declarations(manifest, "sound")
 
     def _resolve_declared_sound_resource(
         self,
-        resource: _DeclaredSoundResource,
+        resource: DeclaredResource,
     ) -> str | None:
-        if resource.source_path is None:
-            self._report_unavailable_declared_sound(
-                resource,
-                reason="its manifest source path was rejected",
-            )
-            return None
-
-        resolved = self._resolve_project_source(
-            resource.source_path,
-            owner_source_path=resource.owner_source_path,
-            resource=resource.name,
-            resource_type="sound",
-            field=resource.manifest_field,
-        )
+        resolved, reason = self._resolve_declared_metadata("sound", resource)
         if resolved is None:
-            self._report_unavailable_declared_sound(
-                resource,
-                reason="its manifest source path is unavailable",
-            )
-            return None
-        try:
-            validate_project_resource_source_path(resolved, "sounds")
-        except ProjectSourcePathError as exc:
-            self._report_source_path_rejection(
-                resource.source_path,
-                exc,
-                owner_source_path=resource.owner_source_path,
-                resource=resource.name,
-                resource_type="sound",
-                field=resource.manifest_field,
-            )
-            self._report_unavailable_declared_sound(
-                resource,
-                reason="its manifest source path is outside the sounds resource family",
-            )
-            return None
-        if not os.path.isfile(resolved.filesystem_path):
-            self._report_unavailable_declared_sound(
-                resource,
-                reason=f"metadata is missing at {resolved.source_path!r}",
-            )
+            self._report_unavailable_resource("sound", resource, reason=reason)
             return None
         return resolved.filesystem_path
 
     def _find_disk_sound_files(self) -> list[str]:
-
         sound_folder = self._resolve_discovered_project_source(
             os.path.join(self.gm_project_path, 'sounds'),
             resource_type="sound",
@@ -258,95 +112,15 @@ class SoundConverter(BaseConverter):
             return []
 
         sound_files: list[str] = []
-        pending_directories = [sound_folder]
-        visited_directories: set[str] = set()
-        while pending_directories:
-            directory = pending_directories.pop()
-            resolved_directory = self._resolve_discovered_project_source(
-                directory.filesystem_path,
-                owner_source_path=directory.source_path,
-                resource=os.path.basename(directory.source_path),
-                resource_type="sound",
-                field="discovered sound directory",
-            )
-            if resolved_directory is None or not os.path.isdir(
-                resolved_directory.filesystem_path
-            ):
-                continue
-
-            canonical_directory = os.path.normcase(
-                os.path.realpath(resolved_directory.filesystem_path)
-            )
-            if canonical_directory in visited_directories:
-                continue
-            visited_directories.add(canonical_directory)
-
-            child_directories: list[ResolvedProjectSourcePath] = []
+        for directory, children in self._resource_directories(sound_folder, "sound"):
             try:
-                with os.scandir(resolved_directory.filesystem_path) as entries:
+                with os.scandir(directory.filesystem_path) as entries:
                     for entry in sorted(entries, key=lambda item: item.name):
-                        filename = entry.name
-                        lower_filename = filename.casefold()
-                        is_sound_yy = (
-                            lower_filename.endswith('.yy')
-                            and not lower_filename.endswith('.old.yy')
-                        )
-                        try:
-                            is_unlinked_directory = entry.is_dir(
-                                follow_symlinks=False
-                            )
-                            is_symlink = entry.is_symlink()
-                        except OSError:
-                            continue
-                        if not is_sound_yy and not is_unlinked_directory and not is_symlink:
-                            continue
-
-                        resolved_entry = self._resolve_discovered_project_source(
-                            entry.path,
-                            owner_source_path=resolved_directory.source_path,
-                            resource=(
-                                os.path.splitext(filename)[0]
-                                if is_sound_yy
-                                else filename
-                            ),
-                            resource_type="sound",
-                            field=(
-                                "discovered .yy"
-                                if is_sound_yy
-                                else "discovered sound entry"
-                            ),
-                        )
-                        if resolved_entry is None:
-                            continue
-
-                        if os.path.isdir(resolved_entry.filesystem_path):
-                            # Preserve os.walk's historical behavior for contained
-                            # directory links while still rejecting escaping links.
-                            if not is_symlink:
-                                child_directories.append(resolved_entry)
-                            continue
-                        if is_sound_yy and os.path.isfile(
-                            resolved_entry.filesystem_path
-                        ):
-                            try:
-                                validate_project_resource_source_path(
-                                    resolved_entry,
-                                    "sounds",
-                                )
-                            except ProjectSourcePathError as exc:
-                                self._report_source_path_rejection(
-                                    entry.path,
-                                    exc,
-                                    owner_source_path=resolved_directory.source_path,
-                                    resource=os.path.splitext(filename)[0],
-                                    resource_type="sound",
-                                    field="discovered .yy",
-                                )
-                                continue
-                            sound_files.append(resolved_entry.filesystem_path)
+                        path = self._disk_metadata_file(entry, directory, children, "sound")
+                        if path is not None:
+                            sound_files.append(path)
             except OSError:
-                continue
-            pending_directories.extend(reversed(child_directories))
+                children.clear()
         return sorted(sound_files)
 
     def find_sound_files(self) -> list[str]:
@@ -442,15 +216,7 @@ class SoundConverter(BaseConverter):
         data, source_context = source
         try:
             metadata = parse_gamemaker_sound_metadata(data, source_context=source_context)
-            parent_path = metadata.parent_path
-            if parent_path.startswith('folders/'):
-                parent_path = parent_path[len('folders/'):]
-            if parent_path.endswith('.yy'):
-                parent_path = parent_path[:-len('.yy')]
-            parts = parent_path.split('/')
-            if len(parts) <= 1:
-                return ""
-            return generated_subfolder_path('/'.join(parts[1:]))
+            return self._parent_subfolder(metadata.parent_path)
         except (KeyError, TypeError, AttributeError):
             return ""
 
@@ -582,17 +348,11 @@ class SoundConverter(BaseConverter):
                 'name': discovered_name,
                 'audio_group': 'audiogroup_default',
             }
-        try:
-            validate_project_resource_source_path(resolved_yy, "sounds")
-        except ProjectSourcePathError as exc:
-            self._report_source_path_rejection(
-                yy_path,
-                exc,
-                owner_source_path=yy_path,
-                resource=discovered_name,
-                resource_type="sound",
-                field="sound .yy",
-            )
+        if not self._source_has_resource_kind(
+            resolved_yy, "sounds", resource_type="sound",
+            rejected_path=yy_path, owner_source_path=yy_path,
+            resource=discovered_name, field="sound .yy",
+        ):
             return {
                 'success': False,
                 'name': discovered_name,
@@ -701,7 +461,7 @@ class SoundConverter(BaseConverter):
                 self._resource_requested(sound_file)
         else:
             for resource in declared_resources:
-                self._resource_requested(resource.outcome_key)
+                self._resource_requested(resource.source_key)
             if not self.conversion_running():
                 self.log_callback(get_localized("Console_Convertor_Sounds_Stopped"))
                 return
@@ -709,9 +469,9 @@ class SoundConverter(BaseConverter):
             for resource in declared_resources:
                 yy_path = self._resolve_declared_sound_resource(resource)
                 if yy_path is None:
-                    self._resource_skipped(resource.outcome_key)
+                    self._resource_skipped(resource.source_key)
                     continue
-                sound_work.append((yy_path, resource.outcome_key))
+                sound_work.append((yy_path, resource.source_key))
             sound_files = [yy_path for yy_path, _outcome_key in sound_work]
 
         if not sound_files:

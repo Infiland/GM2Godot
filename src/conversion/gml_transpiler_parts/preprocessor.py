@@ -5,10 +5,9 @@ from dataclasses import dataclass
 from typing import Iterable, TypeAlias
 
 from .identifiers import validate_gml_identifier
-from .lexical import is_verbatim_string_start, read_verbatim_string
 from .result_models import GMLPreprocessorDiagnostic, GMLPreprocessResult
 from .shared_models import GMLTranspileError
-from .tokens import read_template_string
+from .source_layout import blank_layout_span, source_views
 from .utils import (
     join_macro_continuation_lines,
     macro_configuration_matches,
@@ -31,17 +30,6 @@ _CONDITION_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 _EDITOR_ONLY_DIRECTIVES = frozenset({"#region", "#endregion"})
-_SUPPORTED_DIRECTIVES = frozenset({
-    "#define",
-    "#elif",
-    "#else",
-    "#endif",
-    "#if",
-    "#ifdef",
-    "#ifndef",
-    "#macro",
-    *_EDITOR_ONLY_DIRECTIVES,
-})
 _PreprocessValue: TypeAlias = bool | float | str
 
 
@@ -53,107 +41,14 @@ class _ConditionalFrame:
     else_seen: bool = False
 
 
-def _blank_layout_span(buffer: list[str], start: int, end: int) -> None:
-    for index in range(start, end):
-        if buffer[index] not in "\r\n":
-            buffer[index] = " "
-
-
-def _preprocessor_source_views(source: str) -> tuple[str, str]:
-    """Return comment-free and code-only views without shifting source offsets."""
-    comments_masked = list(source)
-    code_only = list(source)
-    index = 0
-    quote: str | None = None
-    escaped = False
-    while index < len(source):
-        char = source[index]
-        if quote is not None:
-            if char not in "\r\n":
-                code_only[index] = " "
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == quote:
-                quote = None
-            index += 1
-            continue
-
-        if is_verbatim_string_start(source, index):
-            literal = read_verbatim_string(source, index)
-            end = index + len(literal)
-            _blank_layout_span(code_only, index, end)
-            index = end
-            continue
-
-        if source.startswith('$"', index):
-            literal = read_template_string(source, index)
-            end = index + len(literal)
-            _blank_layout_span(code_only, index, end)
-            index = end
-            continue
-
-        if char in ("'", '"'):
-            quote = char
-            code_only[index] = " "
-            index += 1
-            continue
-
-        if source.startswith("//", index):
-            end = index + 2
-            while end < len(source) and source[end] not in "\r\n":
-                end += 1
-            _blank_layout_span(comments_masked, index, end)
-            _blank_layout_span(code_only, index, end)
-            index = end
-            continue
-
-        if source.startswith("/*", index):
-            comment_end = source.find("*/", index + 2)
-            end = len(source) if comment_end == -1 else comment_end + 2
-            _blank_layout_span(comments_masked, index, end)
-            _blank_layout_span(code_only, index, end)
-            index = end
-            continue
-
-        index += 1
-
-    return "".join(comments_masked), "".join(code_only)
-
-
 def _source_line_spans(source: str) -> tuple[tuple[int, int], ...]:
-    spans: list[tuple[int, int]] = []
-    start = 0
-    index = 0
-    while index < len(source):
-        if source[index] == "\r":
-            end = index + 1
-            if end < len(source) and source[end] == "\n":
-                end += 1
-            spans.append((start, end))
-            start = end
-            index = end
-            continue
-        if source[index] == "\n":
-            end = index + 1
-            spans.append((start, end))
-            start = end
-        index += 1
-    if start < len(source):
-        spans.append((start, len(source)))
-    return tuple(spans)
+    # Only CR, LF and CRLF terminate physical lines in layout-preserving mode.
+    return tuple(match.span() for match in re.finditer(r"[^\r\n]*(?:\r\n?|\n)|[^\r\n]+\Z", source))
 
 
 def _line_content(source: str, span: tuple[int, int]) -> str:
     start, end = span
-    if end > start and source[end - 1] == "\n":
-        end -= 1
-        if end > start and source[end - 1] == "\r":
-            end -= 1
-    elif end > start and source[end - 1] == "\r":
-        end -= 1
-    return source[start:end]
+    return source[start:end].rstrip("\r\n")
 
 
 def _logical_macro_line(
@@ -173,6 +68,84 @@ def _logical_macro_line(
     return logical_line, last_line_index
 
 
+class _Preprocessor:
+    """Both output formats follow the same conditional stack and symbol rules."""
+
+    def __init__(self, configuration: str | None, active_symbols: Iterable[str] | None) -> None:
+        self.configuration = configuration
+        self.symbols = {symbol.casefold() for symbol in (active_symbols or ())}
+        if configuration:
+            self.symbols.add(configuration.casefold())
+        self.values: dict[str, str] = {}
+        self.diagnostics: list[GMLPreprocessorDiagnostic] = []
+        self.frames: list[_ConditionalFrame] = []
+
+    @property
+    def active(self) -> bool:
+        return not self.frames or self.frames[-1].current_active
+
+    def process(self, number: int, line: str, match: re.Match[str] | None) -> str | None:
+        """Return normalized text, or None for a line to mask in either output."""
+        if match is None:
+            return line if self.active else None
+        directive = f"#{match[1]}".casefold()
+        body = match[2].strip()
+        if directive in ("#if", "#ifdef", "#ifndef", "#elif", "#else", "#endif"):
+            self.conditional(number, line, directive, body)
+            return None
+        if not self.active or directive in _EDITOR_ONLY_DIRECTIVES:
+            return None
+        if directive == "#macro":
+            _preprocess_macro(body, self.symbols, self.values, self.configuration)
+            return line
+        if directive == "#define":
+            return _preprocess_define(body, self.symbols, self.values, self.diagnostics, number, line)
+        _add_diagnostic(self.diagnostics, number, directive, f"Unsupported preprocessor directive {directive}", line)
+        return None
+
+    def conditional(self, number: int, line: str, directive: str, body: str) -> None:
+        def evaluate() -> bool:
+            return _evaluate_conditional(
+                directive, body, self.symbols, self.values, self.diagnostics, number, line,
+            )
+
+        if directive in ("#if", "#ifdef", "#ifndef"):
+            # Each frame incorporates the parent's activity. Never evaluate a skipped branch.
+            active = self.active and evaluate()
+            self.frames.append(_ConditionalFrame(self.active, active, active))
+            return
+        if not self.frames:
+            _add_diagnostic(self.diagnostics, number, directive, f"Unmatched preprocessor directive {directive}", line)
+            return
+        if directive == "#endif":
+            self.frames.pop()
+            return
+
+        frame = self.frames[-1]
+        if frame.else_seen:
+            error = (
+                "Duplicate preprocessor directive #else"
+                if directive == "#else" else "#elif after #else is not supported"
+            )
+            _add_diagnostic(self.diagnostics, number, directive, error, line)
+            frame.current_active = False
+            return
+        eligible = frame.parent_active and not frame.condition_satisfied
+        if directive == "#else":
+            frame.current_active = eligible
+            frame.condition_satisfied = frame.else_seen = True
+        else:
+            frame.current_active = eligible and evaluate()
+            frame.condition_satisfied |= frame.current_active
+
+    def finish(self, text: str, line_count: int) -> GMLPreprocessResult:
+        if self.frames:
+            _add_diagnostic(self.diagnostics, line_count or 1, "#if", "Unclosed preprocessor conditional", "#if")
+        if self.diagnostics:
+            raise GMLTranspileError(self.diagnostics[0].format())
+        return GMLPreprocessResult(text, ())
+
+
 def preprocess_gml_source(
     source: str,
     *,
@@ -180,150 +153,13 @@ def preprocess_gml_source(
     active_symbols: Iterable[str] | None = None,
 ) -> GMLPreprocessResult:
     """Apply compile-time directive handling before tokenization."""
-    symbols = {symbol.casefold() for symbol in (active_symbols or ())}
-    symbol_values: dict[str, str] = {}
-    if macro_configuration:
-        symbols.add(macro_configuration.casefold())
-
-    clean_source = join_macro_continuation_lines(strip_comments(source))
-    output_lines: list[str] = []
-    diagnostics: list[GMLPreprocessorDiagnostic] = []
-    conditionals: list[_ConditionalFrame] = []
-
-    for line_number, line in enumerate(clean_source.splitlines(), start=1):
-        directive_match = _DIRECTIVE_RE.match(line)
-        directive = f"#{directive_match.group(1)}".casefold() if directive_match is not None else None
-        directive_body = directive_match.group(2).strip() if directive_match is not None else ""
-        active = _current_active(conditionals)
-
-        if directive in ("#if", "#ifdef", "#ifndef"):
-            condition_active = False
-            if active:
-                condition_active = _evaluate_conditional(
-                    directive,
-                    directive_body,
-                    symbols,
-                    symbol_values,
-                    diagnostics,
-                    line_number,
-                    line,
-                )
-            conditionals.append(
-                _ConditionalFrame(
-                    parent_active=active,
-                    current_active=active and condition_active,
-                    condition_satisfied=active and condition_active,
-                )
-            )
-            output_lines.append("")
-            continue
-
-        if directive == "#elif":
-            if not conditionals:
-                _add_diagnostic(diagnostics, line_number, directive, "Unmatched preprocessor directive #elif", line)
-            else:
-                frame = conditionals[-1]
-                if frame.else_seen:
-                    _add_diagnostic(diagnostics, line_number, directive, "#elif after #else is not supported", line)
-                    frame.current_active = False
-                elif not frame.parent_active or frame.condition_satisfied:
-                    frame.current_active = False
-                else:
-                    condition_active = _evaluate_conditional(
-                        directive,
-                        directive_body,
-                        symbols,
-                        symbol_values,
-                        diagnostics,
-                        line_number,
-                        line,
-                    )
-                    frame.current_active = frame.parent_active and condition_active
-                    frame.condition_satisfied = condition_active
-            output_lines.append("")
-            continue
-
-        if directive == "#else":
-            if not conditionals:
-                _add_diagnostic(diagnostics, line_number, directive, "Unmatched preprocessor directive #else", line)
-            else:
-                frame = conditionals[-1]
-                if frame.else_seen:
-                    _add_diagnostic(diagnostics, line_number, directive, "Duplicate preprocessor directive #else", line)
-                    frame.current_active = False
-                else:
-                    frame.current_active = frame.parent_active and not frame.condition_satisfied
-                    frame.condition_satisfied = True
-                    frame.else_seen = True
-            output_lines.append("")
-            continue
-
-        if directive == "#endif":
-            if not conditionals:
-                _add_diagnostic(diagnostics, line_number, directive, "Unmatched preprocessor directive #endif", line)
-            else:
-                conditionals.pop()
-            output_lines.append("")
-            continue
-
-        if not active:
-            output_lines.append("")
-            continue
-
-        if directive is None:
-            output_lines.append(line)
-            continue
-
-        if directive == "#macro":
-            _preprocess_macro(
-                directive_body,
-                symbols,
-                symbol_values,
-                macro_configuration,
-            )
-            output_lines.append(line)
-            continue
-
-        if directive in _EDITOR_ONLY_DIRECTIVES:
-            output_lines.append("")
-            continue
-
-        if directive == "#define":
-            output_lines.append(
-                _preprocess_define(
-                    directive_body,
-                    symbols,
-                    symbol_values,
-                    diagnostics,
-                    line_number,
-                    line,
-                )
-            )
-            continue
-
-        directive_name = directive if directive in _SUPPORTED_DIRECTIVES else directive
-        _add_diagnostic(
-            diagnostics,
-            line_number,
-            directive_name,
-            f"Unsupported preprocessor directive {directive_name}",
-            line,
-        )
-        output_lines.append("")
-
-    if conditionals:
-        _add_diagnostic(
-            diagnostics,
-            len(clean_source.splitlines()) or 1,
-            "#if",
-            "Unclosed preprocessor conditional",
-            "#if",
-        )
-
-    if diagnostics:
-        raise GMLTranspileError(diagnostics[0].format())
-
-    return GMLPreprocessResult("\n".join(output_lines), tuple(diagnostics))
+    processor = _Preprocessor(macro_configuration, active_symbols)
+    lines = join_macro_continuation_lines(strip_comments(source)).splitlines()
+    output = (
+        processor.process(number, line, _DIRECTIVE_RE.match(line)) or ""
+        for number, line in enumerate(lines, start=1)
+    )
+    return processor.finish("\n".join(output), len(lines))
 
 
 def preprocess_gml_source_preserving_layout(
@@ -332,219 +168,29 @@ def preprocess_gml_source_preserving_layout(
     macro_configuration: str | None = None,
     active_symbols: Iterable[str] | None = None,
 ) -> GMLPreprocessResult:
-    """Select active preprocessor branches while preserving every source offset.
+    """Mask inactive code while keeping script discovery offsets and original line endings."""
+    processor = _Preprocessor(macro_configuration, active_symbols)
+    comments_masked, code_only, _ = source_views(source, strict_strings=False)
+    spans = _source_line_spans(source)
+    output: list[str] = []
+    index = 0
+    while index < len(spans):
+        start = index
+        line = _line_content(comments_masked, spans[start])
+        # An apparent directive inside a multiline string is ordinary source.
+        match = _DIRECTIVE_RE.match(line) if _DIRECTIVE_RE.match(_line_content(code_only, spans[start])) else None
+        if match and match[1].casefold() == "macro":
+            line, index = _logical_macro_line(comments_masked, spans, start)
+            match = _DIRECTIVE_RE.match(line)
+        original = source[spans[start][0]:spans[index][1]]
+        inactive = processor.process(start + 1, line, match) is None
+        output.append(blank_layout_span(original) if inactive else original)
+        index += 1
 
-    Conditional directives and inactive code are replaced with spaces, while
-    original line endings and active code remain byte-for-byte aligned. This is
-    used by modern-script discovery, whose declaration and initializer offsets
-    must still address the original GameMaker source.
-    """
-    symbols = {symbol.casefold() for symbol in (active_symbols or ())}
-    symbol_values: dict[str, str] = {}
-    if macro_configuration:
-        symbols.add(macro_configuration.casefold())
-
-    comments_masked, code_only = _preprocessor_source_views(source)
-    line_spans = _source_line_spans(source)
-    output = list(source)
-    diagnostics: list[GMLPreprocessorDiagnostic] = []
-    conditionals: list[_ConditionalFrame] = []
-    line_index = 0
-
-    while line_index < len(line_spans):
-        first_line_index = line_index
-        clean_line = _line_content(comments_masked, line_spans[first_line_index])
-        code_line = _line_content(code_only, line_spans[first_line_index])
-        code_directive_match = _DIRECTIVE_RE.match(code_line)
-        directive_match = (
-            _DIRECTIVE_RE.match(clean_line)
-            if code_directive_match is not None
-            else None
-        )
-        directive = (
-            f"#{directive_match.group(1)}".casefold()
-            if directive_match is not None
-            else None
-        )
-
-        last_line_index = first_line_index
-        logical_line = clean_line
-        if directive == "#macro":
-            logical_line, last_line_index = _logical_macro_line(
-                comments_masked,
-                line_spans,
-                first_line_index,
-            )
-            directive_match = _DIRECTIVE_RE.match(logical_line)
-
-        directive_body = (
-            directive_match.group(2).strip()
-            if directive_match is not None
-            else ""
-        )
-        active = _current_active(conditionals)
-        span_start = line_spans[first_line_index][0]
-        span_end = line_spans[last_line_index][1]
-        line_number = first_line_index + 1
-        line_index = last_line_index + 1
-
-        if directive in ("#if", "#ifdef", "#ifndef"):
-            condition_active = False
-            if active:
-                condition_active = _evaluate_conditional(
-                    directive,
-                    directive_body,
-                    symbols,
-                    symbol_values,
-                    diagnostics,
-                    line_number,
-                    logical_line,
-                )
-            conditionals.append(
-                _ConditionalFrame(
-                    parent_active=active,
-                    current_active=active and condition_active,
-                    condition_satisfied=active and condition_active,
-                )
-            )
-            _blank_layout_span(output, span_start, span_end)
-            continue
-
-        if directive == "#elif":
-            if not conditionals:
-                _add_diagnostic(
-                    diagnostics,
-                    line_number,
-                    directive,
-                    "Unmatched preprocessor directive #elif",
-                    logical_line,
-                )
-            else:
-                frame = conditionals[-1]
-                if frame.else_seen:
-                    _add_diagnostic(
-                        diagnostics,
-                        line_number,
-                        directive,
-                        "#elif after #else is not supported",
-                        logical_line,
-                    )
-                    frame.current_active = False
-                elif not frame.parent_active or frame.condition_satisfied:
-                    frame.current_active = False
-                else:
-                    condition_active = _evaluate_conditional(
-                        directive,
-                        directive_body,
-                        symbols,
-                        symbol_values,
-                        diagnostics,
-                        line_number,
-                        logical_line,
-                    )
-                    frame.current_active = frame.parent_active and condition_active
-                    frame.condition_satisfied = condition_active
-            _blank_layout_span(output, span_start, span_end)
-            continue
-
-        if directive == "#else":
-            if not conditionals:
-                _add_diagnostic(
-                    diagnostics,
-                    line_number,
-                    directive,
-                    "Unmatched preprocessor directive #else",
-                    logical_line,
-                )
-            else:
-                frame = conditionals[-1]
-                if frame.else_seen:
-                    _add_diagnostic(
-                        diagnostics,
-                        line_number,
-                        directive,
-                        "Duplicate preprocessor directive #else",
-                        logical_line,
-                    )
-                    frame.current_active = False
-                else:
-                    frame.current_active = frame.parent_active and not frame.condition_satisfied
-                    frame.condition_satisfied = True
-                    frame.else_seen = True
-            _blank_layout_span(output, span_start, span_end)
-            continue
-
-        if directive == "#endif":
-            if not conditionals:
-                _add_diagnostic(
-                    diagnostics,
-                    line_number,
-                    directive,
-                    "Unmatched preprocessor directive #endif",
-                    logical_line,
-                )
-            else:
-                conditionals.pop()
-            _blank_layout_span(output, span_start, span_end)
-            continue
-
-        if not active:
-            _blank_layout_span(output, span_start, span_end)
-            continue
-
-        if directive is None:
-            continue
-
-        if directive == "#macro":
-            _preprocess_macro(
-                directive_body,
-                symbols,
-                symbol_values,
-                macro_configuration,
-            )
-            continue
-
-        if directive in _EDITOR_ONLY_DIRECTIVES:
-            _blank_layout_span(output, span_start, span_end)
-            continue
-
-        if directive == "#define":
-            _preprocess_define(
-                directive_body,
-                symbols,
-                symbol_values,
-                diagnostics,
-                line_number,
-                logical_line,
-            )
-            continue
-
-        directive_name = directive if directive in _SUPPORTED_DIRECTIVES else directive
-        _add_diagnostic(
-            diagnostics,
-            line_number,
-            directive_name,
-            f"Unsupported preprocessor directive {directive_name}",
-            logical_line,
-        )
-        _blank_layout_span(output, span_start, span_end)
-
-    if conditionals:
-        _add_diagnostic(
-            diagnostics,
-            len(line_spans) or 1,
-            "#if",
-            "Unclosed preprocessor conditional",
-            "#if",
-        )
-
-    if diagnostics:
-        raise GMLTranspileError(diagnostics[0].format())
-
-    rendered_source = "".join(output)
-    if len(rendered_source) != len(source):
+    rendered = "".join(output)
+    if len(rendered) != len(source):
         raise AssertionError("Layout-preserving preprocessing changed source length")
-    return GMLPreprocessResult(rendered_source, tuple(diagnostics))
+    return processor.finish(rendered, len(spans))
 
 
 def _preprocess_define(
@@ -861,10 +507,6 @@ def _symbol_defined(name: str, symbols: set[str]) -> bool:
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
         return False
     return name.casefold() in symbols
-
-
-def _current_active(conditionals: list[_ConditionalFrame]) -> bool:
-    return all(frame.current_active for frame in conditionals)
 
 
 def _add_diagnostic(

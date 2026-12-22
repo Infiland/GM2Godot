@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import stat
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -883,54 +882,6 @@ class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedR
             ("journal-removed", True),
             ("commit-marker-removed", True),
         )
-        interruption_script = """
-import os
-import sys
-from src.conversion import included_files as included_files_module
-from src.conversion.included_files_parts import phase_observer as included_phase_observer
-from src.conversion.included_files import IncludedFilesConverter
-
-gm_path, godot_path, requested_phase = sys.argv[1:]
-
-def stop_after_phase(phase: str) -> None:
-    if phase == requested_phase:
-        os._exit(86)
-
-included_phase_observer.after_included_transaction_phase = stop_after_phase
-IncludedFilesConverter(
-    gm_path,
-    godot_path,
-    log_callback=lambda _message: None,
-    progress_callback=lambda _value: None,
-    conversion_running=lambda: True,
-    max_workers=1,
-).convert_all()
-"""
-
-        def pair_snapshot(project_path: str) -> tuple[int, dict[str, bytes], int, bytes]:
-            root_path = os.path.join(project_path, "included_files")
-            registry_path = os.path.join(
-                project_path,
-                INCLUDED_FILE_REGISTRY_RELATIVE_PATH,
-            )
-            files: dict[str, bytes] = {}
-            for directory, _subdirectories, filenames in os.walk(root_path):
-                for filename in filenames:
-                    file_path = os.path.join(directory, filename)
-                    relative_path = os.path.relpath(
-                        file_path,
-                        root_path,
-                    ).replace(os.sep, "/")
-                    with open(file_path, "rb") as output_file:
-                        files[relative_path] = output_file.read()
-            with open(registry_path, "rb") as registry_file:
-                registry_content = registry_file.read()
-            return (
-                os.lstat(root_path).st_ino,
-                files,
-                os.lstat(registry_path).st_ino,
-                registry_content,
-            )
 
         for phase, committed in phases:
             with self.subTest(phase=phase):
@@ -952,7 +903,7 @@ IncludedFilesConverter(
                         max_workers=1,
                     )
                     converter.convert_all()
-                    previous_pair = pair_snapshot(godot_path)
+                    previous_pair = self._pair_snapshot(godot_path)
 
                     os.unlink(old_source_path)
                     with open(
@@ -961,33 +912,7 @@ IncludedFilesConverter(
                     ) as source_file:
                         source_file.write(b"new generation")
 
-                    environment = os.environ.copy()
-                    existing_python_path = environment.get("PYTHONPATH")
-                    environment["PYTHONPATH"] = (
-                        PROJECT_ROOT
-                        if not existing_python_path
-                        else PROJECT_ROOT + os.pathsep + existing_python_path
-                    )
-                    interrupted = subprocess.run(
-                        (
-                            sys.executable,
-                            "-c",
-                            interruption_script,
-                            gm_path,
-                            godot_path,
-                            phase,
-                        ),
-                        check=False,
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                        env=environment,
-                    )
-                    self.assertEqual(
-                        interrupted.returncode,
-                        86,
-                        interrupted.stdout + interrupted.stderr,
-                    )
+                    self._interrupt_conversion_at(phase, gm_path=gm_path, godot_path=godot_path)
                     if phase == "journal-record-staged":
                         self.assertFalse(
                             os.path.lexists(
@@ -1050,7 +975,7 @@ IncludedFilesConverter(
                             recovery_message,
                         )
 
-                    recovered_pair = pair_snapshot(godot_path)
+                    recovered_pair = self._pair_snapshot(godot_path)
                     if committed:
                         self.assertEqual(
                             recovered_pair[1],
@@ -1068,7 +993,7 @@ IncludedFilesConverter(
 
                     converter.convert_all()
                     self.assertEqual(
-                        pair_snapshot(godot_path)[1],
+                        self._pair_snapshot(godot_path)[1],
                         {"new.txt": b"new generation"},
                     )
 
@@ -1114,16 +1039,7 @@ IncludedFilesConverter(
                 ) as source_file:
                     source_file.write(b"new generation")
 
-                interrupted = self._run_interrupted_conversion(
-                    phase,
-                    gm_path=gm_path,
-                    godot_path=godot_path,
-                )
-                self.assertEqual(
-                    interrupted.returncode,
-                    86,
-                    interrupted.stdout + interrupted.stderr,
-                )
+                self._interrupt_conversion_at(phase, gm_path=gm_path, godot_path=godot_path)
                 project_identity = (
                     _included_file_publication.ensure_included_output_project_root(
                         godot_path
@@ -1191,14 +1107,7 @@ IncludedFilesConverter(
         )
         registry_directory = os.path.dirname(registry_path)
 
-        interrupted = self._run_interrupted_conversion(
-            "journal-record-staged"
-        )
-        self.assertEqual(
-            interrupted.returncode,
-            86,
-            interrupted.stdout + interrupted.stderr,
-        )
+        self._interrupt_conversion_at("journal-record-staged")
         self.assertFalse(os.path.lexists(root_path))
         self.assertTrue(os.path.isdir(registry_directory))
         self.assertFalse(os.path.lexists(registry_path))
@@ -1245,14 +1154,7 @@ IncludedFilesConverter(
         self,
     ) -> None:
         self._write("first.txt", "first generation")
-        interrupted = self._run_interrupted_conversion(
-            "journal-record-staged"
-        )
-        self.assertEqual(
-            interrupted.returncode,
-            86,
-            interrupted.stdout + interrupted.stderr,
-        )
+        self._interrupt_conversion_at("journal-record-staged")
         journal_temporary_path = os.path.join(
             self.godot_dir,
             next(
@@ -1344,14 +1246,7 @@ IncludedFilesConverter(
 
         os.unlink(os.path.join(self.datafiles_dir, "old.txt"))
         self._write("new.txt", "new generation")
-        interrupted = self._run_interrupted_conversion(
-            "new-registry-published"
-        )
-        self.assertEqual(
-            interrupted.returncode,
-            86,
-            interrupted.stdout + interrupted.stderr,
-        )
+        self._interrupt_conversion_at("new-registry-published")
 
         events: list[tuple[str, str, tuple[int, int] | None]] = []
         original_sync = _included_posix.sync_included_directory
@@ -1449,29 +1344,6 @@ IncludedFilesConverter(
                 _included_constants.INCLUDED_FILES_COMMIT_NAME,
             ),
         )
-        commit_interruption_script = """
-import os
-import sys
-from src.conversion import included_files as included_files_module
-from src.conversion.included_files_parts import phase_observer as included_phase_observer
-from src.conversion.included_files import IncludedFilesConverter
-
-gm_path, godot_path = sys.argv[1:]
-
-def stop_after_phase(phase: str) -> None:
-    if phase == "generation-committed":
-        os._exit(86)
-
-included_phase_observer.after_included_transaction_phase = stop_after_phase
-IncludedFilesConverter(
-    gm_path,
-    godot_path,
-    log_callback=lambda _message: None,
-    progress_callback=lambda _value: None,
-    conversion_running=lambda: True,
-    max_workers=1,
-).convert_all()
-"""
         cleanup_interruption_script = """
 import os
 import sys
@@ -1515,61 +1387,6 @@ finally:
     included_locking.release_included_project_lock(project_lock)
 """
 
-        environment = os.environ.copy()
-        existing_python_path = environment.get("PYTHONPATH")
-        environment["PYTHONPATH"] = (
-            PROJECT_ROOT
-            if not existing_python_path
-            else PROJECT_ROOT + os.pathsep + existing_python_path
-        )
-
-        def pair_snapshot(
-            project_path: str,
-        ) -> tuple[int, dict[str, bytes], int, bytes]:
-            root_path = os.path.join(project_path, "included_files")
-            registry_path = os.path.join(
-                project_path,
-                INCLUDED_FILE_REGISTRY_RELATIVE_PATH,
-            )
-            files: dict[str, bytes] = {}
-            for directory, _subdirectories, filenames in os.walk(root_path):
-                for filename in filenames:
-                    file_path = os.path.join(directory, filename)
-                    relative_path = os.path.relpath(
-                        file_path,
-                        root_path,
-                    ).replace(os.sep, "/")
-                    with open(file_path, "rb") as output_file:
-                        files[relative_path] = output_file.read()
-            with open(registry_path, "rb") as registry_file:
-                registry_content = registry_file.read()
-            return (
-                os.lstat(root_path).st_ino,
-                files,
-                os.lstat(registry_path).st_ino,
-                registry_content,
-            )
-
-        def recover(project_path: str) -> str | None:
-            project_identity = (
-                _included_file_publication.ensure_included_output_project_root(
-                    project_path
-                )
-            )
-            project_lock = _included_locking.acquire_included_project_lock(
-                project_path,
-                project_identity,
-            )
-            try:
-                return _included_recovery.recover_included_output_set(
-                    project_path,
-                    project_identity,
-                )
-            finally:
-                _included_locking.release_included_project_lock(
-                    project_lock
-                )
-
         for role, action, relative_path in boundaries:
             label = relative_path or role
             with self.subTest(role=role, action=action, path=label):
@@ -1599,57 +1416,20 @@ finally:
                     ) as source_file:
                         source_file.write(b"new generation")
 
-                    committed = subprocess.run(
-                        (
-                            sys.executable,
-                            "-c",
-                            commit_interruption_script,
-                            gm_path,
-                            godot_path,
-                        ),
-                        check=False,
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                        env=environment,
-                    )
-                    self.assertEqual(
-                        committed.returncode,
-                        86,
-                        committed.stdout + committed.stderr,
-                    )
-                    committed_pair = pair_snapshot(godot_path)
+                    self._interrupt_conversion_at("generation-committed", gm_path=gm_path, godot_path=godot_path)
+                    committed_pair = self._pair_snapshot(godot_path)
                     self.assertEqual(
                         committed_pair[1],
                         {"new.txt": b"new generation"},
                     )
 
-                    interrupted_cleanup = subprocess.run(
-                        (
-                            sys.executable,
-                            "-c",
-                            cleanup_interruption_script,
-                            godot_path,
-                            role,
-                            action,
-                            relative_path or "-",
-                        ),
-                        check=False,
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                        env=environment,
-                    )
-                    self.assertEqual(
-                        interrupted_cleanup.returncode,
-                        86,
-                        interrupted_cleanup.stdout
-                        + interrupted_cleanup.stderr,
+                    self._assert_process_interruption(
+                        cleanup_interruption_script, godot_path, role, action, relative_path or "-",
                     )
 
-                    recover(godot_path)
+                    self._recover_project(godot_path)
                     self.assertEqual(
-                        pair_snapshot(godot_path),
+                        self._pair_snapshot(godot_path),
                         committed_pair,
                     )
                     self.assertEqual(
@@ -1657,9 +1437,9 @@ finally:
                         (),
                     )
 
-                    self.assertIsNone(recover(godot_path))
+                    self.assertIsNone(self._recover_project(godot_path))
                     self.assertEqual(
-                        pair_snapshot(godot_path),
+                        self._pair_snapshot(godot_path),
                         committed_pair,
                     )
                     self.assertEqual(
@@ -1885,61 +1665,7 @@ finally:
     def test_marker_only_committed_recovery_uses_embedded_cleanup_manifest(
         self,
     ) -> None:
-        self._write("old.txt", "old generation")
-        converter = self._converter(max_workers=1)
-        converter.convert_all()
-
-        os.unlink(os.path.join(self.datafiles_dir, "old.txt"))
-        self._write("new.txt", "new generation")
-        interruption_script = """
-import os
-import sys
-from src.conversion import included_files as included_files_module
-from src.conversion.included_files_parts import phase_observer as included_phase_observer
-from src.conversion.included_files import IncludedFilesConverter
-
-gm_path, godot_path = sys.argv[1:]
-
-def stop_after_phase(phase: str) -> None:
-    if phase == "generation-committed":
-        os._exit(86)
-
-included_phase_observer.after_included_transaction_phase = stop_after_phase
-IncludedFilesConverter(
-    gm_path,
-    godot_path,
-    log_callback=lambda _message: None,
-    progress_callback=lambda _value: None,
-    conversion_running=lambda: True,
-    max_workers=1,
-).convert_all()
-"""
-        environment = os.environ.copy()
-        existing_python_path = environment.get("PYTHONPATH")
-        environment["PYTHONPATH"] = (
-            PROJECT_ROOT
-            if not existing_python_path
-            else PROJECT_ROOT + os.pathsep + existing_python_path
-        )
-        interrupted = subprocess.run(
-            (
-                sys.executable,
-                "-c",
-                interruption_script,
-                self.gm_dir,
-                self.godot_dir,
-            ),
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=environment,
-        )
-        self.assertEqual(
-            interrupted.returncode,
-            86,
-            interrupted.stdout + interrupted.stderr,
-        )
+        self._leave_committed_generation_recovery_records()
 
         project_identity = (
             _included_file_publication.ensure_included_output_project_root(
@@ -1998,22 +1724,7 @@ IncludedFilesConverter(
             project_identity,
         )
 
-        def recover() -> str | None:
-            project_lock = _included_locking.acquire_included_project_lock(
-                self.godot_dir,
-                project_identity,
-            )
-            try:
-                return _included_recovery.recover_included_output_set(
-                    self.godot_dir,
-                    project_identity,
-                )
-            finally:
-                _included_locking.release_included_project_lock(
-                    project_lock
-                )
-
-        recovery_message = recover()
+        recovery_message = self._recover_project(self.godot_dir, project_identity)
 
         self.assertIsNotNone(recovery_message)
         self.assertIn("already committed", recovery_message or "")
@@ -2026,7 +1737,7 @@ IncludedFilesConverter(
         self.assertFalse(os.path.lexists(commit_path))
         self._assert_no_transaction_debris()
 
-        self.assertIsNone(recover())
+        self.assertIsNone(self._recover_project(self.godot_dir, project_identity))
         self.assertEqual(self._pair_snapshot(), committed_pair)
         self._assert_no_transaction_debris()
 
@@ -2293,23 +2004,8 @@ IncludedFilesConverter(
                 )
             )
 
-        def recover() -> str | None:
-            project_lock = _included_locking.acquire_included_project_lock(
-                self.godot_dir,
-                project_identity,
-            )
-            try:
-                return _included_recovery.recover_included_output_set(
-                    self.godot_dir,
-                    project_identity,
-                )
-            finally:
-                _included_locking.release_included_project_lock(
-                    project_lock
-                )
-
         committed_pair = self._pair_snapshot()
-        self.assertIsNotNone(recover())
+        self.assertIsNotNone(self._recover_project(self.godot_dir, project_identity))
         self.assertEqual(self._pair_snapshot(), committed_pair)
         self._assert_no_transaction_debris()
 
@@ -2354,14 +2050,6 @@ finally:
     included_locking.release_included_project_lock(project_lock)
 os._exit(88)
 """
-        environment = os.environ.copy()
-        existing_python_path = environment.get("PYTHONPATH")
-        environment["PYTHONPATH"] = (
-            PROJECT_ROOT
-            if not existing_python_path
-            else PROJECT_ROOT + os.pathsep + existing_python_path
-        )
-
         for record_kind, temporary_prefix, content in canonical_records:
             for action in ("quarantined", "removed"):
                 with self.subTest(record=record_kind, action=action):
@@ -2400,26 +2088,8 @@ os._exit(88)
                         + action
                     )
 
-                    interrupted = subprocess.run(
-                        (
-                            sys.executable,
-                            "-c",
-                            interruption_script,
-                            self.godot_dir,
-                            temporary_path,
-                            requested_phase,
-                        ),
-                        check=False,
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                        env=environment,
-                    )
-
-                    self.assertEqual(
-                        interrupted.returncode,
-                        86,
-                        interrupted.stdout + interrupted.stderr,
+                    self._assert_process_interruption(
+                        interruption_script, self.godot_dir, temporary_path, requested_phase,
                     )
                     self.assertFalse(os.path.lexists(temporary_path))
                     if action == "quarantined":
@@ -2433,7 +2103,7 @@ os._exit(88)
                     else:
                         self.assertFalse(os.path.lexists(tombstone_path))
 
-                    recovery_message = recover()
+                    recovery_message = self._recover_project(self.godot_dir, project_identity)
                     if action == "quarantined":
                         self.assertIn("removed 1", recovery_message or "")
                     else:
@@ -2442,7 +2112,7 @@ os._exit(88)
                     self.assertFalse(os.path.lexists(tombstone_path))
                     self.assertEqual(self._pair_snapshot(), committed_pair)
                     self._assert_no_transaction_debris()
-                    self.assertIsNone(recover())
+                    self.assertIsNone(self._recover_project(self.godot_dir, project_identity))
 
     def test_bounded_record_accepts_stable_path_handle_metadata_skew(self) -> None:
         payload = b'{"state":"prepared"}\n'
@@ -2551,15 +2221,7 @@ os._exit(88)
         os.unlink(source_path)
         self._write("new.txt", "new generation")
 
-        interrupted = self._run_interrupted_conversion(
-            "cleanup:root-backup:large.bin:quarantined"
-        )
-
-        self.assertEqual(
-            interrupted.returncode,
-            86,
-            interrupted.stdout + interrupted.stderr,
-        )
+        self._interrupt_conversion_at("cleanup:root-backup:large.bin:quarantined")
         large_tombstones = [
             os.path.join(directory, filename)
             for directory, _subdirectories, filenames in os.walk(
@@ -2713,14 +2375,7 @@ os._exit(88)
         os.rmdir(os.path.join(self.datafiles_dir, "old"))
         self._write("new/nested.txt", "new payload")
 
-        interrupted = self._run_interrupted_conversion(
-            "cleanup-readonly-cleared"
-        )
-        self.assertEqual(
-            interrupted.returncode,
-            86,
-            interrupted.stdout + interrupted.stderr,
-        )
+        self._interrupt_conversion_at("cleanup-readonly-cleared")
         self.assertTrue(
             os.path.isfile(
                 os.path.join(

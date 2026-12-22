@@ -1,13 +1,12 @@
-# pyright: reportUnusedFunction=false, reportUnusedClass=false
 from __future__ import annotations
 
 import hashlib
 import json
-from typing import Iterable, Mapping, MutableMapping
+from dataclasses import replace
+from typing import Callable, Iterable, Mapping, MutableMapping
 
 from .constants import (
     BINARY_PRECEDENCE,
-    EOF,
     NAME_REPLACEMENTS,
     RIGHT_ASSOCIATIVE,
     TERNARY_PRECEDENCE,
@@ -47,10 +46,10 @@ from .lexical_api import (
     tokenize_gml_expression,
     validate_gml_identifier,
 )
+from .parser_cursor import TokenCursor
 from .shared_models import (
     GMLTranspileError,
     ScopeContext,
-    ScopeContext as _ScopeContext,
     Token as _Token,
 )
 from .statement_models import GMLStatementRequest
@@ -59,23 +58,25 @@ from .utils import (
     strip_comments as _strip_comments,
 )
 
+_ACCESSORS: dict[str, Callable[[_Expression, _Expression], _Expression]] = {
+    "$": _StructAccess,
+    "?": _DSMapAccess,
+    "|": _DSListAccess,
+    "@": _ArrayRefAccess,
+}
 
-def _is_float_like_number(value: str) -> bool:
-    return "." in value
 
-
-class _ExpressionParser:
+class _ExpressionParser(TokenCursor):
     def __init__(
         self,
         tokens: list[_Token],
         enum_values: MutableMapping[str, dict[str, int]] | None = None,
         enum_names: Iterable[str] | None = None,
-        scope_context: _ScopeContext | None = None,
+        scope_context: ScopeContext | None = None,
         macro_values: Mapping[str, str] | None = None,
         macro_expansion_stack: frozenset[str] | None = None,
     ) -> None:
-        self.tokens = tokens
-        self.position = 0
+        super().__init__(tokens)
         self.enum_values: MutableMapping[str, dict[str, int]] = (
             enum_values if enum_values is not None else {}
         )
@@ -92,7 +93,12 @@ class _ExpressionParser:
         return expr
 
     def _parse_expression(self, min_precedence: int = 0) -> _Expression:
-        left = self._parse_unary()
+        operators: list[str] = []
+        while self._check_identifier("not") or self._peek().value in ("+", "-", "!", "~"):
+            operators.append(self._advance().value)
+        left = self._parse_postfix()
+        for operator in reversed(operators):
+            left = _Unary(operator, left)
 
         while True:
             if self._match("?"):
@@ -120,88 +126,58 @@ class _ExpressionParser:
 
         return left
 
-    def _parse_unary(self) -> _Expression:
-        operator = self._current_unary_operator()
-        if operator in ("+", "-", "!", "not", "~"):
-            self._advance()
-            return _Unary(operator, self._parse_unary())
-        return self._parse_postfix()
-
     def _parse_postfix(self) -> _Expression:
         expr = self._parse_primary()
         while True:
             if self._match("("):
-                args: list[_Expression] = []
-                if not self._check(")"):
-                    while True:
-                        if self._check(",") or self._check(")"):
-                            args.append(_Name(NAME_REPLACEMENTS["undefined"]))
-                        else:
-                            args.append(self._parse_expression())
-                        if not self._match(","):
-                            break
-                self._consume(")")
-                expr = _Call(expr, tuple(args))
-                continue
-
-            if self._match("["):
-                if self._match("$"):
-                    key = self._parse_expression()
-                    self._consume("]")
-                    expr = _StructAccess(expr, key)
-                    continue
-                if self._match("?"):
-                    key = self._parse_expression()
-                    self._consume("]")
-                    expr = _DSMapAccess(expr, key)
-                    continue
-                if self._match("|"):
-                    index = self._parse_expression()
-                    self._consume("]")
-                    expr = _DSListAccess(expr, index)
-                    continue
-                if self._match("#"):
-                    x_index = self._parse_expression()
-                    self._consume(",")
-                    y_index = self._parse_expression()
-                    self._consume("]")
-                    expr = _DSGridAccess(expr, x_index, y_index)
-                    continue
-                if self._match("@"):
-                    index = self._parse_expression()
-                    self._consume("]")
-                    expr = _ArrayRefAccess(expr, index)
-                    continue
-                index = self._parse_expression()
-                self._consume("]")
-                expr = _Index(expr, index)
-                continue
-
-            if self._match("."):
-                member = self._consume_identifier()
+                expr = _Call(expr, self._parse_arguments())
+            elif self._match("["):
+                expr = self._parse_subscript(expr)
+            elif self._match("."):
+                member = self._consume_identifier_name()
                 if isinstance(expr, _Name) and expr.value in self.enum_names:
-                    enum_members = self.enum_values.get(expr.value, {})
-                    if member not in enum_members:
-                        raise GMLTranspileError(
-                            f"Unknown enum member {expr.value}.{member}"
-                        )
-                    expr = _EnumMember(
-                        enum_name=expr.value,
-                        member=member,
-                        value=enum_members[member],
-                    )
+                    members = self.enum_values.get(expr.value, {})
+                    if member not in members:
+                        raise GMLTranspileError(f"Unknown enum member {expr.value}.{member}")
+                    expr = _EnumMember(enum_name=expr.value, member=member, value=members[member])
                 else:
                     expr = _Member(expr, member)
-                continue
+            else:
+                return expr
 
-            break
+    def _parse_arguments(self) -> tuple[_Expression, ...]:
+        # Omitted arguments, including one after a trailing comma, count as undefined.
+        if self._match(")"):
+            return ()
+        args: list[_Expression] = []
+        while True:
+            if self._peek().value in (",", ")"):
+                args.append(_Name(NAME_REPLACEMENTS["undefined"]))
+            else:
+                args.append(self._parse_expression())
+            if not self._match(","):
+                self._consume(")")
+                return tuple(args)
 
-        return expr
+    def _parse_subscript(self, target: _Expression) -> _Expression:
+        if self._match("#"):
+            x = self._parse_expression()
+            self._consume(",")
+            access = _DSGridAccess(target, x, self._parse_expression())
+        else:
+            build = _ACCESSORS.get(self._peek().value)
+            if build is not None:
+                self._advance()
+            else:
+                build = _Index
+            access = build(target, self._parse_expression())
+        self._consume("]")
+        return access
 
     def _parse_primary(self) -> _Expression:
         token = self._advance()
         if token.kind == "NUMBER":
-            return _NumberLiteral(token.value, _is_float_like_number(token.value))
+            return _NumberLiteral(token.value, "." in token.value)
         if token.kind == "STRING":
             decoded = decode_gml_string_literal(token.value)
             emitted = json.dumps(decoded)
@@ -214,74 +190,51 @@ class _ExpressionParser:
             )
         if token.kind == "TEMPLATE_STRING":
             return self._parse_template_string(token.value)
-        if token.kind == "IDENT" and token.value == "nameof":
-            return self._parse_nameof_expression()
         if token.kind == "IDENT" and token.value == "new":
             return self._parse_new_expression()
-        if token.kind == "IDENT" and token.value == "function":
-            return self._parse_function_literal()
         if token.kind == "IDENT":
-            macro_expr = self._parse_macro_expansion(token.value)
-            if macro_expr is not None:
-                return macro_expr
-            return _Name(NAME_REPLACEMENTS.get(token.value, token.value))
+            return self._parse_identifier(token.value)
         if token.value == "[":
-            elements: list[_Expression] = []
-            if not self._check("]"):
-                while True:
-                    elements.append(self._parse_expression())
-                    if not self._match(","):
-                        break
-                    if self._check("]"):
-                        break
-            self._consume("]")
-            return _ArrayLiteral(tuple(elements))
+            return _ArrayLiteral(tuple([self._parse_expression() for _ in self._items("]")]))
         if token.value == "{":
-            fields: list[tuple[str, _Expression]] = []
-            if not self._check("}"):
-                while True:
-                    field_token = self._peek()
-                    if field_token.kind == "STRING":
-                        self._advance()
-                        if not field_token.value.startswith('"'):
-                            raise GMLTranspileError(
-                                "Quoted struct field names must use double quotes",
-                                line=field_token.line,
-                                column=field_token.column,
-                            )
-                        field_name = decode_gml_string_literal(field_token.value)
-                        if not field_name:
-                            raise GMLTranspileError(
-                                "Struct field names cannot be empty",
-                                line=field_token.line,
-                                column=field_token.column,
-                            )
-                        self._consume(":")
-                        field_value = self._parse_expression()
-                    else:
-                        field_name = self._consume_identifier()
-                        if self._match(":"):
-                            field_value = self._parse_expression()
-                        else:
-                            field_value = _Name(
-                                NAME_REPLACEMENTS.get(field_name, field_name)
-                            )
-                    fields.append((field_name, field_value))
-                    if not self._match(","):
-                        break
-                    if self._check("}"):
-                        break
-            self._consume("}")
-            return _StructLiteral(tuple(fields))
+            return _StructLiteral(tuple([self._parse_field() for _ in self._items("}")]))
         if token.value == "(":
             expr = self._parse_expression()
             self._consume(")")
             return _Grouped(expr)
-        raise GMLTranspileError(
-            f"Expected expression, got: {token.value}",
-            line=token.line,
-            column=token.column,
-        )
+        raise GMLTranspileError(f"Expected expression, got: {token.value}", line=token.line, column=token.column)
+
+    def _parse_identifier(self, name: str) -> _Expression:
+        if name == "nameof":
+            return self._parse_nameof_expression()
+        if name == "function":
+            return self._parse_function_literal()
+        macro = self._parse_macro_expansion(name)
+        return macro if macro is not None else _Name(NAME_REPLACEMENTS.get(name, name))
+
+    def _items(self, closer: str) -> Iterable[None]:
+        # The caller parses one element at a time. Both literals allow a trailing comma.
+        while not self._check(closer):
+            yield
+            if not self._match(","):
+                break
+        self._consume(closer)
+
+    def _parse_field(self) -> tuple[str, _Expression]:
+        token = self._peek()
+        if token.kind == "STRING":
+            if not token.value.startswith('"'):
+                raise self._error("Quoted struct field names must use double quotes")
+            name = decode_gml_string_literal(token.value)
+            if not name:
+                raise self._error("Struct field names cannot be empty")
+            self._advance()
+            self._consume(":")
+        else:
+            name = self._consume_identifier_name()
+            if not self._match(":"):
+                return name, _Name(NAME_REPLACEMENTS.get(name, name))
+        return name, self._parse_expression()
 
     def _parse_template_string(self, source: str) -> _TemplateStringLiteral:
         parts: list[str | _Expression] = []
@@ -290,7 +243,7 @@ class _ExpressionParser:
                 parts.append(part_source)
                 continue
             parts.append(
-                _parse_gml_expression(
+                parse_gml_expression(
                     _strip_comments(part_source),
                     self.enum_values,
                     self.enum_names,
@@ -307,7 +260,7 @@ class _ExpressionParser:
             return None
         if name in self.macro_expansion_stack:
             raise GMLTranspileError(f"Recursive macro expansion for {name}")
-        return _parse_gml_expression(
+        return parse_gml_expression(
             macro_source,
             self.enum_values,
             self.enum_names,
@@ -319,20 +272,10 @@ class _ExpressionParser:
     def _parse_new_expression(self) -> _Expression:
         constructor = self._parse_primary()
         while self._match("."):
-            constructor = _Member(constructor, self._consume_identifier())
+            constructor = _Member(constructor, self._consume_identifier_name())
 
         self._consume("(")
-        args: list[_Expression] = []
-        if not self._check(")"):
-            while True:
-                if self._check(",") or self._check(")"):
-                    args.append(_Name(NAME_REPLACEMENTS["undefined"]))
-                else:
-                    args.append(self._parse_expression())
-                if not self._match(","):
-                    break
-        self._consume(")")
-        return _NewCall(constructor, tuple(args))
+        return _NewCall(constructor, self._parse_arguments())
 
     def _parse_nameof_expression(self) -> _Expression:
         self._consume("(")
@@ -347,7 +290,7 @@ class _ExpressionParser:
 
         name = token.value
         while self._match("."):
-            name = self._consume_identifier()
+            name = self._consume_identifier_name()
 
         if self._match("("):
             self._read_balanced_tokens("(", ")")
@@ -365,13 +308,13 @@ class _ExpressionParser:
 
         name = None
         if self._peek().kind == "IDENT":
-            name = self._consume_identifier()
+            name = self._consume_identifier_name()
 
         parameters: list[_FunctionParameter] = []
         self._consume("(")
         if not self._check(")"):
             while True:
-                parameter_name = self._consume_identifier()
+                parameter_name = self._consume_identifier_name()
                 default = self._parse_expression() if self._match("=") else None
                 parameters.append(_FunctionParameter(parameter_name, default))
                 if not self._match(","):
@@ -404,42 +347,20 @@ class _ExpressionParser:
             )
             static_prefix = static_scope_id
         static_names = frozenset(declaration.name for declaration in static_declarations)
-        if is_constructor:
-            scope_context = _ScopeContext(
-                self_expression="_gml_constructor_self",
-                other_expression="_gml_constructor_other",
-                instance_target="_gml_constructor_self",
-                global_names=self.scope_context.global_names,
-                asset_names=self.scope_context.asset_names,
-                # The new struct's variables, not the declaring script's.
-                direct_instance_names=frozenset(),
-                dynamic_instance_names=self.scope_context.dynamic_instance_names,
-                static_scope=static_scope_name,
-                static_names=static_names,
-                static_prefix=static_prefix,
-                extension_functions=self.scope_context.extension_functions,
-                extension_function_mappings=self.scope_context.extension_function_mappings,
-            )
-        else:
-            scope_context = _ScopeContext(
-                # A GML function body resolves instance/struct fields through
-                # the method's bound self, which can later be changed by
-                # method().  Keep that receiver dynamic instead of baking in
-                # the scope where the function literal was declared.
-                self_expression="_gml_method_self",
-                other_expression="_gml_method_other",
-                instance_target="_gml_method_self",
-                global_scope=scope_context.global_scope,
-                global_names=scope_context.global_names,
-                asset_names=scope_context.asset_names,
-                direct_instance_names=frozenset(),
-                dynamic_instance_names=scope_context.dynamic_instance_names,
-                static_scope=static_scope_name,
-                static_names=static_names,
-                static_prefix=static_prefix,
-                extension_functions=scope_context.extension_functions,
-                extension_function_mappings=scope_context.extension_function_mappings,
-            )
+        # Constructors bind a new struct. Ordinary functions use the receiver
+        # supplied by method(), which can change after declaration.
+        receiver = "_gml_constructor" if is_constructor else "_gml_method"
+        scope_context = replace(
+            scope_context,
+            self_expression=receiver + "_self",
+            other_expression=receiver + "_other",
+            instance_target=receiver + "_self",
+            global_scope=False if is_constructor else scope_context.global_scope,
+            direct_instance_names=frozenset(),
+            static_scope=static_scope_name,
+            static_names=static_names,
+            static_prefix=static_prefix,
+        )
         statement_result = parse_gml_statements(
             GMLStatementRequest(
                 tokens=tuple(body_tokens),
@@ -504,106 +425,8 @@ class _ExpressionParser:
         )
 
     def _current_operator(self) -> str | None:
-        token = self._peek()
-        if token.kind == "IDENT" and token.value in BINARY_PRECEDENCE:
-            return token.value
-        if token.value in BINARY_PRECEDENCE:
-            return token.value
-        return None
-
-    def _current_unary_operator(self) -> str | None:
-        token = self._peek()
-        if token.kind == "IDENT" and token.value == "not":
-            return token.value
-        if token.value in ("+", "-", "!", "~"):
-            return token.value
-        return None
-
-    def _match(self, value: str) -> bool:
-        if self._check(value):
-            self.position += 1
-            return True
-        return False
-
-    def _match_identifier(self, value: str) -> bool:
-        token = self._peek()
-        if token.kind == "IDENT" and token.value == value:
-            self.position += 1
-            return True
-        return False
-
-    def _consume(self, value: str) -> None:
-        if not self._match(value):
-            raise self._error(f"Expected '{value}', got: {self._peek().value}")
-
-    def _consume_identifier(self) -> str:
-        token = self._advance()
-        if token.kind != "IDENT":
-            raise GMLTranspileError(
-                f"Expected identifier, got: {token.value}",
-                line=token.line,
-                column=token.column,
-            )
-        try:
-            validate_gml_identifier(token.value)
-        except GMLTranspileError as exc:
-            raise exc.with_location(token.line, token.column) from exc
-        return token.value
-
-    def _read_balanced_tokens(self, opener: str, closer: str) -> list[_Token]:
-        tokens: list[_Token] = []
-        depth = 1
-        while not self._at_end():
-            token = self._advance()
-            if token.value == opener:
-                depth += 1
-            elif token.value == closer:
-                depth -= 1
-                if depth == 0:
-                    return tokens
-            tokens.append(token)
-
-        raise self._error(f"Expected '{closer}'")
-
-    def _check(self, value: str) -> bool:
-        return self._peek().value == value
-
-    def _advance(self) -> _Token:
-        token = self._peek()
-        if not self._at_end():
-            self.position += 1
-        return token
-
-    def _peek(self) -> _Token:
-        if self.position >= len(self.tokens):
-            return EOF
-        return self.tokens[self.position]
-
-    def _at_end(self) -> bool:
-        return self._peek().kind == "EOF"
-
-    def _error(self, message: str) -> GMLTranspileError:
-        token = self._peek()
-        return GMLTranspileError(message, line=token.line, column=token.column)
-
-
-def _parse_gml_expression(
-    source: str,
-    enum_values: MutableMapping[str, dict[str, int]] | None = None,
-    enum_names: Iterable[str] | None = None,
-    macro_values: Mapping[str, str] | None = None,
-    macro_expansion_stack: frozenset[str] | None = None,
-    scope_context: _ScopeContext | None = None,
-) -> _Expression:
-    parser = _ExpressionParser(
-        tokenize_gml_expression(source),
-        enum_values=enum_values,
-        enum_names=enum_names,
-        scope_context=scope_context,
-        macro_values=macro_values,
-        macro_expansion_stack=macro_expansion_stack,
-    )
-    return parser.parse()
+        value = self._peek().value
+        return value if value in BINARY_PRECEDENCE else None
 
 
 def parse_gml_expression(
@@ -614,11 +437,12 @@ def parse_gml_expression(
     macro_expansion_stack: frozenset[str] | None = None,
     scope_context: ScopeContext | None = None,
 ) -> GMLExpression:
-    return _parse_gml_expression(
-        source,
+    parser = _ExpressionParser(
+        tokenize_gml_expression(source),
         enum_values=enum_values,
         enum_names=enum_names,
+        scope_context=scope_context,
         macro_values=macro_values,
         macro_expansion_stack=macro_expansion_stack,
-        scope_context=scope_context,
     )
+    return parser.parse()

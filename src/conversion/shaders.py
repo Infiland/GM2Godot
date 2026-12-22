@@ -15,15 +15,13 @@ from src.conversion.generated_paths import (
     generated_resource_stem,
     generated_subfolder_path,
 )
+from src.conversion.manifest_resources import grouped_declarations, has_malformed_yyp
 from src.conversion.project_manifest import (
     GameMakerProjectManifest,
-    ProjectManifestDiagnostic,
     load_gamemaker_project_manifest,
 )
 from src.conversion.project_source_paths import (
-    ProjectSourcePathError,
     ResolvedProjectSourcePath,
-    validate_project_resource_source_path,
 )
 from src.conversion.shader_translation import (
     ShaderStage,
@@ -75,14 +73,6 @@ class _ShaderAssetBuilder:
             vertex_path=self.vertex_path,
             fragment_path=self.fragment_path,
         )
-
-
-@dataclass(frozen=True)
-class _DeclaredShaderResource:
-    name: str
-    source_path: str | None
-    owner_source_path: str | None
-    manifest_field: str | None
 
 
 @dataclass(frozen=True)
@@ -324,91 +314,9 @@ class ShaderConverter(BaseConverter):
             manifest,
             resource_type="shader",
         )
-        if manifest.yyp_path is None or any(
-            diagnostic.code == "GM2GD-PROJECT-YYP-MALFORMED"
-            for diagnostic in manifest.diagnostics
-        ):
+        if manifest.yyp_path is None or has_malformed_yyp(manifest):
             return None
         return self._plan_manifest_shaders(manifest)
-
-    def _declared_shader_resources(
-        self,
-        manifest: GameMakerProjectManifest,
-    ) -> tuple[tuple[_DeclaredShaderResource, ...], ...]:
-        """Return every logical shader declaration, including rejected paths."""
-        declared_by_name: dict[str, list[_DeclaredShaderResource]] = {}
-        seen_declarations: set[tuple[str, str | None]] = set()
-
-        def add(resource: _DeclaredShaderResource) -> None:
-            declaration_key = (resource.name, resource.source_path)
-            if not resource.name or declaration_key in seen_declarations:
-                return
-            seen_declarations.add(declaration_key)
-            declared_by_name.setdefault(resource.name, []).append(resource)
-
-        for resource in manifest.resources:
-            is_shader = (
-                resource.kind.casefold() == "shaders"
-                or resource.resource_type.casefold() == "gmshader"
-            )
-            if not is_shader:
-                continue
-            manifest_field = (
-                f"{resource.source.field_path}.id.path"
-                if resource.source is not None and resource.source.field_path
-                else "resources[].id.path"
-            )
-            add(
-                _DeclaredShaderResource(
-                    name=resource.name,
-                    source_path=resource.path,
-                    owner_source_path=manifest.yyp_path,
-                    manifest_field=manifest_field,
-                )
-            )
-
-        for diagnostic in manifest.diagnostics:
-            if (
-                diagnostic.code != "GM2GD-SOURCE-PATH-REJECTED"
-                or not diagnostic.resource
-                or not self._manifest_diagnostic_is_shader(diagnostic)
-            ):
-                continue
-            add(
-                _DeclaredShaderResource(
-                    name=diagnostic.resource,
-                    source_path=None,
-                    owner_source_path=(
-                        diagnostic.source.path
-                        if diagnostic.source is not None
-                        else manifest.yyp_path
-                    ),
-                    manifest_field=(
-                        diagnostic.source.field_path
-                        if diagnostic.source is not None
-                        else None
-                    ),
-                )
-            )
-
-        return tuple(
-            tuple(resources)
-            for resources in declared_by_name.values()
-        )
-
-    @staticmethod
-    def _manifest_diagnostic_is_shader(
-        diagnostic: ProjectManifestDiagnostic,
-    ) -> bool:
-        resource_kind = diagnostic.resource_kind
-        resource_type = diagnostic.resource_type
-        return (
-            isinstance(resource_kind, str)
-            and resource_kind.casefold() == "shaders"
-        ) or (
-            isinstance(resource_type, str)
-            and resource_type.casefold() in {"shader", "gmshader"}
-        )
 
     def _plan_manifest_shaders(
         self,
@@ -419,56 +327,16 @@ class ShaderConverter(BaseConverter):
         available_assets: list[_ShaderAsset] = []
         skipped_names: list[str] = []
 
-        for declarations in self._declared_shader_resources(manifest):
+        for declarations in grouped_declarations(manifest, "shader"):
             shader_name = declarations[0].name
             selected_asset: _ShaderAsset | None = None
-            unavailable_reason = (
-                "all of its manifest source paths are unavailable"
-            )
+            unavailable_reason = "all of its manifest source paths are unavailable"
 
             for declaration in declarations:
-                if declaration.source_path is None:
-                    unavailable_reason = "its manifest source path was rejected"
-                    continue
-                resolved = self._resolve_project_source(
-                    declaration.source_path,
-                    owner_source_path=declaration.owner_source_path,
-                    resource=shader_name,
-                    resource_type="shader",
-                    field=declaration.manifest_field,
-                )
+                resolved, unavailable_reason = self._resolve_declared_metadata("shader", declaration)
                 if resolved is None:
-                    unavailable_reason = (
-                        "its manifest source path is unavailable"
-                    )
                     continue
-                try:
-                    validate_project_resource_source_path(
-                        resolved,
-                        "shaders",
-                    )
-                except ProjectSourcePathError as exc:
-                    self._report_source_path_rejection(
-                        declaration.source_path,
-                        exc,
-                        owner_source_path=declaration.owner_source_path,
-                        resource=shader_name,
-                        resource_type="shader",
-                        field=declaration.manifest_field,
-                    )
-                    unavailable_reason = (
-                        "its manifest source path is outside the shaders "
-                        "resource family or is not .yy metadata"
-                    )
-                    continue
-
                 yy_path = resolved.filesystem_path
-                if not os.path.isfile(yy_path):
-                    unavailable_reason = (
-                        f"metadata is missing at {resolved.source_path!r}"
-                    )
-                    continue
-
                 base_path = os.path.splitext(yy_path)[0]
                 vertex_source = self._resolve_discovered_project_source(
                     base_path + ".vsh",
@@ -515,8 +383,8 @@ class ShaderConverter(BaseConverter):
             requested_names.append(shader_name)
             if selected_asset is None:
                 skipped_names.append(shader_name)
-                self._report_unavailable_declared_shader(
-                    declarations[0],
+                self._report_unavailable_resource(
+                    "shader", declarations[0],
                     reason=unavailable_reason,
                 )
             else:
@@ -528,142 +396,76 @@ class ShaderConverter(BaseConverter):
             skipped_names=tuple(skipped_names),
         )
 
-    def _report_unavailable_declared_shader(
+    def _shader_directory_files(
         self,
-        resource: _DeclaredShaderResource,
-        *,
-        reason: str,
-    ) -> None:
-        message = (
-            "Warning: Skipping manifest-declared GameMaker shader "
-            f"{resource.name!r} because {reason}."
-        )
-        if self.diagnostics is not None:
-            self.diagnostics.add(
-                "warning",
-                "GM2GD-SHADER-SOURCE-UNAVAILABLE",
-                message,
-                source_path=self._diagnostic_source_path(
-                    resource.owner_source_path
-                ),
-                resource=resource.name,
-                resource_type="shader",
-                manifest_entry=resource.manifest_field,
-                workaround=(
-                    "Restore the declared GameMaker shader .yy metadata and "
-                    "at least one .vsh or .fsh stage inside the project root, "
-                    "or remove the stale YYP declaration."
-                ),
-            )
-        self._safe_log(message)
+        resolved_directory: ResolvedProjectSourcePath,
+        child_directories: list[ResolvedProjectSourcePath],
+    ) -> tuple[ResolvedProjectSourcePath | None, list[tuple[str, str]]]:
+        directory_name = os.path.basename(resolved_directory.filesystem_path)
+        expected_yy_name = directory_name + ".yy"
+        stages: list[tuple[str, str]] = []
+        resolved_yy: ResolvedProjectSourcePath | None = None
+        with os.scandir(resolved_directory.filesystem_path) as entries:
+            for entry in sorted(entries, key=lambda item: item.name):
+                extension = os.path.splitext(entry.name)[1].casefold()
+                is_stage = extension in (".vsh", ".fsh")
+                is_expected_yy = entry.name == expected_yy_name
+                try:
+                    is_unlinked_directory = entry.is_dir(follow_symlinks=False)
+                    is_symlink = entry.is_symlink()
+                except OSError:
+                    continue
+                if not (is_stage or is_expected_yy or is_unlinked_directory or is_symlink):
+                    continue
+
+                if is_unlinked_directory or (is_symlink and not is_stage and not is_expected_yy):
+                    resource_name = entry.name
+                    field = "discovered shader directory"
+                elif is_expected_yy:
+                    resource_name = directory_name
+                    field = "discovered .yy"
+                else:
+                    resource_name = os.path.splitext(entry.name)[0]
+                    field = f"discovered {extension} stage"
+                resolved_entry = self._resolve_discovered_project_source(
+                    entry.path,
+                    owner_source_path=resolved_directory.source_path,
+                    resource=resource_name,
+                    resource_type="shader",
+                    field=field,
+                )
+                if resolved_entry is None:
+                    continue
+
+                if os.path.isdir(resolved_entry.filesystem_path):
+                    # Validate directory links so escaping targets are
+                    # diagnosed, but never follow links during fallback.
+                    if not is_symlink:
+                        child_directories.append(resolved_entry)
+                    continue
+                if is_expected_yy and os.path.isfile(resolved_entry.filesystem_path):
+                    if not self._source_has_resource_kind(
+                        resolved_entry, "shaders", resource_type="shader",
+                        rejected_path=entry.path, owner_source_path=resolved_directory.source_path,
+                        resource=directory_name, field="discovered .yy",
+                    ):
+                        continue
+                    resolved_yy = resolved_entry
+                elif is_stage and os.path.isfile(resolved_entry.filesystem_path):
+                    stages.append((extension, resolved_entry.filesystem_path))
+        return resolved_yy, stages
 
     def _disk_shader_assets(
         self,
         shader_root: ResolvedProjectSourcePath,
     ) -> tuple[_ShaderAsset, ...]:
         builders: dict[str, _ShaderAssetBuilder] = {}
-        pending_directories = [shader_root]
-        visited_directories: set[str] = set()
-        while pending_directories:
-            directory = pending_directories.pop()
-            resolved_directory = self._resolve_discovered_project_source(
-                directory.filesystem_path,
-                owner_source_path=directory.source_path,
-                resource=os.path.basename(directory.source_path),
-                resource_type="shader",
-                field="discovered shader directory",
-            )
-            if resolved_directory is None or not os.path.isdir(
-                resolved_directory.filesystem_path
-            ):
-                continue
-
-            canonical_directory = os.path.normcase(
-                os.path.realpath(resolved_directory.filesystem_path)
-            )
-            if canonical_directory in visited_directories:
-                continue
-            visited_directories.add(canonical_directory)
-
-            directory_name = os.path.basename(resolved_directory.filesystem_path)
-            expected_yy_name = directory_name + ".yy"
-            stages: list[tuple[str, str]] = []
-            resolved_yy: ResolvedProjectSourcePath | None = None
-            child_directories: list[ResolvedProjectSourcePath] = []
+        for resolved_directory, children in self._resource_directories(shader_root, "shader"):
             try:
-                with os.scandir(resolved_directory.filesystem_path) as entries:
-                    for entry in sorted(entries, key=lambda item: item.name):
-                        extension = os.path.splitext(entry.name)[1].casefold()
-                        is_stage = extension in (".vsh", ".fsh")
-                        is_expected_yy = entry.name == expected_yy_name
-                        try:
-                            is_unlinked_directory = entry.is_dir(
-                                follow_symlinks=False
-                            )
-                            is_symlink = entry.is_symlink()
-                        except OSError:
-                            continue
-                        if (
-                            not is_stage
-                            and not is_expected_yy
-                            and not is_unlinked_directory
-                            and not is_symlink
-                        ):
-                            continue
-
-                        if is_unlinked_directory or (
-                            is_symlink and not is_stage and not is_expected_yy
-                        ):
-                            resource_name = entry.name
-                            field = "discovered shader directory"
-                        elif is_expected_yy:
-                            resource_name = directory_name
-                            field = "discovered .yy"
-                        else:
-                            resource_name = os.path.splitext(entry.name)[0]
-                            field = f"discovered {extension} stage"
-                        resolved_entry = self._resolve_discovered_project_source(
-                            entry.path,
-                            owner_source_path=resolved_directory.source_path,
-                            resource=resource_name,
-                            resource_type="shader",
-                            field=field,
-                        )
-                        if resolved_entry is None:
-                            continue
-
-                        if os.path.isdir(resolved_entry.filesystem_path):
-                            # Validate directory links so escaping targets are
-                            # diagnosed, but never follow links during fallback.
-                            if not is_symlink:
-                                child_directories.append(resolved_entry)
-                            continue
-                        if is_expected_yy and os.path.isfile(
-                            resolved_entry.filesystem_path
-                        ):
-                            try:
-                                validate_project_resource_source_path(
-                                    resolved_entry,
-                                    "shaders",
-                                )
-                            except ProjectSourcePathError as exc:
-                                self._report_source_path_rejection(
-                                    entry.path,
-                                    exc,
-                                    owner_source_path=resolved_directory.source_path,
-                                    resource=directory_name,
-                                    resource_type="shader",
-                                    field="discovered .yy",
-                                )
-                                continue
-                            resolved_yy = resolved_entry
-                        elif is_stage and os.path.isfile(
-                            resolved_entry.filesystem_path
-                        ):
-                            stages.append((extension, resolved_entry.filesystem_path))
+                resolved_yy, stages = self._shader_directory_files(resolved_directory, children)
             except OSError:
+                children.clear()
                 continue
-            pending_directories.extend(reversed(child_directories))
             if not stages:
                 continue
 

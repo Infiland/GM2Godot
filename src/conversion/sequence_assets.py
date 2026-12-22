@@ -1,10 +1,16 @@
 from __future__ import annotations
 
-import json
-import math
 from dataclasses import dataclass
 
-from src.conversion.json_values import JsonObject, JsonValue
+from src.conversion import asset_descriptors
+from src.conversion.asset_descriptors import (
+    boolean as _boolean,
+    integer as _integer,
+    reference_name as _reference_name,
+    render_descriptor,
+    string as _string,
+)
+from src.conversion.json_values import JsonObject, JsonValue, json_objects
 from src.conversion.sequence_metadata import (
     SequenceActionBase,
     SequenceAssetTrack,
@@ -156,7 +162,7 @@ def normalize_sequence_asset(
 
     issues: list[SequenceCompatibilityIssue] = []
     tracks: list[JsonObject] = []
-    raw_tracks = _dict_list(raw_data.get("tracks"))
+    raw_tracks = json_objects(raw_data.get("tracks"))
     for index, raw_track in enumerate(raw_tracks):
         normalized = _normalize_asset_track(
             raw_track,
@@ -238,21 +244,7 @@ def render_sequence_resource(
 ) -> str:
     """Render a loadable Godot Resource carrying a sequence descriptor."""
 
-    descriptor_literal = json.dumps(
-        descriptor,
-        allow_nan=False,
-        indent=2,
-        sort_keys=True,
-    )
-    return (
-        '[gd_resource type="Resource" format=3]\n\n'
-        "[resource]\n"
-        f"resource_name = {json.dumps(name)}\n"
-        'metadata/gamemaker_resource_type = "GMSequence"\n'
-        f"metadata/gamemaker_source_path = {json.dumps(source_path)}\n"
-        "metadata/gamemaker_sequence_descriptor = "
-        f"{descriptor_literal}\n"
-    )
+    return render_descriptor(name, source_path, descriptor, "GMSequence")
 
 
 def _normalize_asset_track(
@@ -305,7 +297,7 @@ def _normalize_asset_track(
     )
     parameters: list[JsonObject] = []
     children: list[JsonObject] = []
-    for child_index, child in enumerate(_dict_list(raw_track.get("tracks"))):
+    for child_index, child in enumerate(json_objects(raw_track.get("tracks"))):
         child_path = f"{path}.tracks[{child_index}]"
         child_type = _resource_type(child)
         if _is_audio_effect_track(child, child_type):
@@ -695,7 +687,7 @@ def _normalize_audio_effect_track(
 
     parameter_tracks: list[JsonObject] = []
     supported_properties = _SUPPORTED_AUDIO_EFFECT_PROPERTIES[effect_type]
-    for child_index, child in enumerate(_dict_list(raw_track.get("tracks"))):
+    for child_index, child in enumerate(json_objects(raw_track.get("tracks"))):
         child_name = _parameter_name(child)
         if child_name not in supported_properties:
             issues.append(
@@ -1024,7 +1016,7 @@ def _track_visible(raw_track: JsonObject) -> bool:
 
 
 def _has_modifier(raw_track: JsonObject, marker: str) -> bool:
-    for modifier in _dict_list(raw_track.get("modifiers")):
+    for modifier in json_objects(raw_track.get("modifiers")):
         if marker in _resource_type(modifier).casefold():
             return True
     return False
@@ -1105,11 +1097,11 @@ def _resource_type(data: JsonObject) -> str:
 
 def _keyframes(value: JsonValue) -> list[JsonObject]:
     if isinstance(value, list):
-        return _dict_list(value)
+        return json_objects(value)
     if not isinstance(value, dict):
         return []
     store = value
-    return _dict_list(store.get("Keyframes", store.get("keyframes")))
+    return json_objects(store.get("Keyframes", store.get("keyframes")))
 
 
 def _channels(keyframe: JsonObject) -> list[tuple[int, JsonObject]]:
@@ -1133,68 +1125,12 @@ def _channels(keyframe: JsonObject) -> list[tuple[int, JsonObject]]:
     return sorted(channels, key=lambda item: item[0])
 
 
-def _dict_list(value: JsonValue) -> list[JsonObject]:
-    if not isinstance(value, list):
-        return []
-    return [
-        item
-        for item in value
-        if isinstance(item, dict)
-    ]
-
-
-def _reference_name(value: JsonValue) -> str:
-    if isinstance(value, str):
-        return value
-    if not isinstance(value, dict):
-        return ""
-    reference = value
-    name = reference.get("name")
-    return name if isinstance(name, str) else ""
-
-
 def _number(value: JsonValue, default: float) -> float:
-    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
-        return default
+    # Sequence metadata also falls back on integers too large to convert to floats.
     try:
-        number = float(value)
-    except (OverflowError, ValueError):
+        return asset_descriptors.number(value, default)
+    except OverflowError:
         return default
-    return number if math.isfinite(number) else default
-
-
-def _integer(value: JsonValue, default: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
-        return default
-    try:
-        return int(value)
-    except (OverflowError, ValueError):
-        return default
-
-
-def _boolean(value: JsonValue, default: bool) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, int | float):
-        return value != 0
-    if isinstance(value, str):
-        normalized = value.strip().casefold()
-        if normalized in {"true", "1", "yes"}:
-            return True
-        if normalized in {"false", "0", "no"}:
-            return False
-    return default
-
-
-def _string(
-    value: JsonValue,
-    default: str,
-    *,
-    allow_empty: bool = False,
-) -> str:
-    if isinstance(value, str) and (value or allow_empty):
-        return value
-    return default
 
 
 __all__ = [

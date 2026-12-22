@@ -1,15 +1,18 @@
 from __future__ import annotations
 
-import subprocess
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 
 from src.conversion.gml_runtime import write_gml_runtime
 from src.conversion.gml_transpiler import transpile_gml_expression
 from src.conversion.godot_validation import find_godot_binary
-from tests.godot_test_support import write_fixture_text as _write_text
+from tests.godot_test_support import (
+    checked_smoke_script,
+    run_smoke_scene,
+    smoke_scene_text,
+    write_fixture_text as _write_text,
+)
 
 
 class TestDebugStringsGodotSmoke(unittest.TestCase):
@@ -29,19 +32,9 @@ class TestDebugStringsGodotSmoke(unittest.TestCase):
             '1.2, "{0}")'
         )
 
-        smoke_script = textwrap.dedent(
+        smoke_script = checked_smoke_script(
+            "Node",
             f"""\
-            extends Node
-
-            const GMRuntime = preload("res://gm2godot/gml_runtime.gd")
-
-            func _check(condition, message):
-            \tif not condition:
-            \t\tpush_error(str(message))
-            \t\tget_tree().quit(1)
-            \t\treturn false
-            \treturn true
-
             func _ready():
             \tcall_deferred("_run")
 
@@ -78,16 +71,7 @@ class TestDebugStringsGodotSmoke(unittest.TestCase):
             \tget_tree().quit(0)
             """
         )
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node")
 
         with tempfile.TemporaryDirectory() as godot_tmp:
             project_dir = Path(godot_tmp)
@@ -99,29 +83,9 @@ class TestDebugStringsGodotSmoke(unittest.TestCase):
             _write_text(project_dir / "smoke.gd", smoke_script)
             _write_text(project_dir / "smoke.tscn", smoke_scene)
 
-            try:
-                result = subprocess.run(
-                    [
-                        godot_binary,
-                        "--headless",
-                        "--path",
-                        str(project_dir),
-                        "--scene",
-                        "res://smoke.tscn",
-                    ],
-                    check=False,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    timeout=30,
-                )
-            except subprocess.TimeoutExpired as exc:
-                output = (
-                    exc.output.decode("utf-8", errors="replace")
-                    if isinstance(exc.output, bytes)
-                    else str(exc.output or "")
-                )
-                self.fail("Godot debug-string smoke timed out\n" + output)
+            result = run_smoke_scene(
+                self, godot_binary, project_dir, "debug-string", scene="res://smoke.tscn", scene_flag=True,
+            )
 
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertRegex(result.stdout, r"(?m)^undefined$")

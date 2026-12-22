@@ -14,21 +14,13 @@ from pathlib import Path
 from src.conversion.gml_runtime import write_gml_runtime
 from src.conversion.gml_transpiler import transpile_gml_code
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
+    require_smoke_godot,
     run_headless_scene,
+    smoke_scene_text,
     write_fixture_text as _write_text,
 )
 
-_SMOKE_SCENE = textwrap.dedent(
-    """\
-    [gd_scene load_steps=2 format=3]
-
-    [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-    [node name="Smoke" type="Node2D"]
-    script = ExtResource("smoke_script")
-    """
-)
+_SMOKE_SCENE = smoke_scene_text("Node2D")
 
 # A 32x24 sprite with its origin at (8, 6), laid out as the sprite converter
 # writes it (the GameMaker origin as metadata on the root), and an instance
@@ -121,9 +113,7 @@ return _result;
 
 class TestSpriteInstanceVariablesGodot(unittest.TestCase):
     def test_sprite_size_and_origin_variables_follow_the_sprite_and_scale(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
         probe = transpile_gml_code(
             _PROBE_GML,
             indent="\t",

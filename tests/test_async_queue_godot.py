@@ -7,17 +7,16 @@ from pathlib import Path
 
 from src.conversion.gml_runtime import write_gml_runtime
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
+    require_smoke_godot,
     run_headless_scene,
+    smoke_scene_text,
     write_fixture_text as _write_text,
 )
 
 
 class TestAsyncQueueGodotSmoke(unittest.TestCase):
     def test_async_queue_flushes_fifo_and_scopes_async_load(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         listener_script = textwrap.dedent(
             """\
@@ -174,16 +173,7 @@ class TestAsyncQueueGodotSmoke(unittest.TestCase):
             \treturn node
             """
         )
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node2D"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node2D")
 
         with tempfile.TemporaryDirectory() as tmp:
             project_dir = Path(tmp)

@@ -1,37 +1,26 @@
 from __future__ import annotations
 
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 
 from src.conversion.gml_runtime import write_gml_runtime
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
+    checked_smoke_script,
+    require_smoke_godot,
     run_headless_scene,
+    smoke_scene_text,
     write_fixture_text as _write_text,
 )
 
 
 class TestParticlesRuntimeGodotSmoke(unittest.TestCase):
     def test_particle_lifecycle_handles_and_nodes_are_cleaned_up(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
-        smoke_script = textwrap.dedent(
+        smoke_script = checked_smoke_script(
+            "Node2D",
             """\
-            extends Node2D
-
-            const GMRuntime = preload("res://gm2godot/gml_runtime.gd")
-
-            func _check(condition, message):
-            \tif not condition:
-            \t\tpush_error(str(message))
-            \t\tget_tree().quit(1)
-            \t\treturn false
-            \treturn true
-
             func _ready():
             \tcall_deferred("_run")
 
@@ -122,16 +111,7 @@ class TestParticlesRuntimeGodotSmoke(unittest.TestCase):
             """
         )
 
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node2D"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node2D")
 
         with tempfile.TemporaryDirectory() as tmp:
             project_dir = Path(tmp)

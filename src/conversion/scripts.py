@@ -38,17 +38,16 @@ from src.conversion.gml_transpiler_parts.lexical_api import (
     tokenize_gml_source,
 )
 from src.conversion.gml_transpiler_parts.shared_models import ScopeContext, Token
+from src.conversion.manifest_resources import DeclaredResource, has_malformed_yyp, selected_declarations
 from src.conversion.project_enums import collect_project_enum_values
 from src.conversion.project_macros import collect_project_macro_values
 from src.conversion.project_manifest import (
-    ProjectManifestDiagnostic,
     load_gamemaker_project_manifest,
 )
 from src.conversion.project_source_paths import (
     ProjectSourcePathError,
     ResolvedProjectSourcePath,
     is_safe_project_source_component,
-    validate_project_resource_source_path,
 )
 from src.conversion.resource_index import GameMakerResourceIndex
 from src.conversion.script_functions import (
@@ -90,14 +89,6 @@ class _ScriptCallableNames:
     scoped_call_method: str
     callable_accessor: str
     scoped_callable_accessor: str
-
-
-@dataclass(frozen=True)
-class _DeclaredScriptResource:
-    name: str
-    source_path: str | None
-    owner_source_path: str | None
-    manifest_field: str | None
 
 
 def _script_scope_context() -> ScopeContext:
@@ -375,87 +366,23 @@ class ScriptConverter(BaseConverter):
         )
         return tuple(registry_converter.build_entries())
 
-    def _asset_entries(self) -> tuple[AssetRegistryEntry, ...]:
-        return tuple(entry for entry in self._registry_entries() if entry.asset_type == "script")
-
     def _declared_script_resources(
         self,
-    ) -> tuple[_DeclaredScriptResource, ...] | None:
+    ) -> tuple[DeclaredResource, ...] | None:
         """Return base scripts selected by a valid YYP, including rejected paths."""
         manifest = load_gamemaker_project_manifest(self.gm_project_path)
         self._record_project_manifest_source_path_diagnostics(
             manifest,
             resource_type="script",
         )
-        if manifest.yyp_path is None or any(
-            diagnostic.code == "GM2GD-PROJECT-YYP-MALFORMED"
-            for diagnostic in manifest.diagnostics
-        ):
+        if manifest.yyp_path is None or has_malformed_yyp(manifest):
             return None
 
-        declared: dict[str, _DeclaredScriptResource] = {}
-        for resource in manifest.find_resources(kind="scripts"):
-            if not resource.name:
-                continue
-            field = (
-                f"{resource.source.field_path}.id.path"
-                if resource.source is not None and resource.source.field_path
-                else "resources[].id.path"
-            )
-            declared.setdefault(
-                resource.name,
-                _DeclaredScriptResource(
-                    name=resource.name,
-                    source_path=resource.path,
-                    owner_source_path=manifest.yyp_path,
-                    manifest_field=field,
-                ),
-            )
-
-        for diagnostic in manifest.diagnostics:
-            if (
-                diagnostic.code != "GM2GD-SOURCE-PATH-REJECTED"
-                or not diagnostic.resource
-                or not self._manifest_diagnostic_is_script(diagnostic)
-            ):
-                continue
-            declared.setdefault(
-                diagnostic.resource,
-                _DeclaredScriptResource(
-                    name=diagnostic.resource,
-                    source_path=None,
-                    owner_source_path=(
-                        diagnostic.source.path
-                        if diagnostic.source is not None
-                        else manifest.yyp_path
-                    ),
-                    manifest_field=(
-                        diagnostic.source.field_path
-                        if diagnostic.source is not None
-                        else None
-                    ),
-                ),
-            )
-
-        return tuple(declared.values())
-
-    @staticmethod
-    def _manifest_diagnostic_is_script(
-        diagnostic: ProjectManifestDiagnostic,
-    ) -> bool:
-        resource_kind = diagnostic.resource_kind
-        resource_type = diagnostic.resource_type
-        return (
-            isinstance(resource_kind, str)
-            and resource_kind.casefold() == "scripts"
-        ) or (
-            isinstance(resource_type, str)
-            and resource_type.casefold() in {"script", "gmscript"}
-        )
+        return selected_declarations(manifest, "script")
 
     def _report_unavailable_declared_script(
         self,
-        resource: _DeclaredScriptResource,
+        resource: DeclaredResource,
     ) -> None:
         """Retain path diagnostics while accounting for an unavailable script."""
         if resource.source_path is None:
@@ -469,17 +396,11 @@ class ScriptConverter(BaseConverter):
         )
         if resolved is None:
             return
-        try:
-            validate_project_resource_source_path(resolved, "scripts")
-        except ProjectSourcePathError as error:
-            self._report_source_path_rejection(
-                resource.source_path,
-                error,
-                owner_source_path=resource.owner_source_path,
-                resource=resource.name,
-                resource_type="script",
-                field=resource.manifest_field,
-            )
+        if not self._source_has_resource_kind(
+            resolved, "scripts", resource_type="script",
+            rejected_path=resource.source_path, owner_source_path=resource.owner_source_path,
+            resource=resource.name, field=resource.manifest_field,
+        ):
             return
         if not os.path.isfile(resolved.filesystem_path):
             self._safe_log(

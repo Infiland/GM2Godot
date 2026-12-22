@@ -10,24 +10,9 @@ compares by value (yyCompareVal) where GDScript's == compares two objects.
 """
 from __future__ import annotations
 
-import json
-import tempfile
 import unittest
-from pathlib import Path
 
-from tests.gamemaker_project_support import (
-    EVENT_CREATE,
-    GameMakerObject,
-    GameMakerProject,
-    GameMakerRoom,
-    InstanceLayer,
-    RoomInstance,
-    add_probe_autoload,
-    convert_gamemaker_project,
-    run_converted_project,
-    write_gamemaker_project,
-)
-from tests.godot_test_support import find_smoke_godot_binary
+from tests.gamemaker_project_support import assert_create_record
 
 _SCRIPTS = (
     "function record(_key, _text) {\n"
@@ -47,21 +32,6 @@ _SCRIPTS = (
     "    return _text;\n"
     "}\n"
 )
-
-_PROBE = """extends Node
-
-const GMRuntime = preload("res://gm2godot/gml_runtime.gd")
-
-var _frames = 0
-
-
-func _process(_delta):
-	_frames += 1
-	if _frames == 6:
-		var scope = GMRuntime.gml_global_scope()
-		print("RECORD " + JSON.stringify(scope.get("record", {})))
-		get_tree().quit(0)
-"""
 
 _CREATE = (
     # Whole numbers and reals match a number within the runner's precision
@@ -163,19 +133,6 @@ _CREATE = (
     "ds_grid_destroy(_cleared);\n"
 )
 
-_PROJECT = GameMakerProject(
-    name="DsGridValueTypes",
-    scripts={"scr_helpers": _SCRIPTS},
-    objects=(GameMakerObject("o_probe", {EVENT_CREATE: _CREATE}),),
-    rooms=(
-        GameMakerRoom(
-            "r_main",
-            layers=(InstanceLayer("Instances", 0, (RoomInstance("inst_probe", "o_probe", 0, 0),)),),
-            creation_order=("inst_probe",),
-        ),
-    ),
-)
-
 _EXPECTED = {
     "int_cell_near_real": "T/1/1,F/-1/-1",
     "real_cell_near_int": "T/2/0,T/0/2",
@@ -203,25 +160,7 @@ _EXPECTED = {
 
 class TestDsGridValueTypesGodot(unittest.TestCase):
     def test_grid_loops_give_what_the_runner_gives_for_each_type_of_cell(self) -> None:
-        godot_binary = find_smoke_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
-
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            write_gamemaker_project(root / "gamemaker", _PROJECT)
-            convert_gamemaker_project(root / "gamemaker", root / "godot")
-            add_probe_autoload(root / "godot", _PROBE)
-            result = run_converted_project(godot_binary, root / "godot")
-            output = result.stdout + result.stderr
-
-        self.assertEqual(result.returncode, 0, output)
-        for failure in ("GML runtime error", "SCRIPT ERROR", "Parse Error"):
-            self.assertNotIn(failure, output)
-        record_lines = [line for line in output.splitlines() if line.startswith("RECORD ")]
-        self.assertEqual(len(record_lines), 1, output)
-        record = json.loads(record_lines[0].removeprefix("RECORD "))
-        self.assertEqual(record, _EXPECTED, output)
+        assert_create_record(self, "DsGridValueTypes", _SCRIPTS, _CREATE, _EXPECTED)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ import json
 import os
 import threading
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from typing import Any, Literal
 
 from src.conversion.conversion_outcome import (
@@ -14,6 +15,7 @@ from src.conversion.diagnostics import DiagnosticCollector
 from src.conversion.gamemaker_json import decode_gamemaker_json
 from src.conversion.generated_paths import generated_subfolder_path
 from src.conversion.json_values import JsonObject
+from src.conversion.manifest_resources import DeclaredResource
 from src.conversion.project_manifest import GameMakerProjectManifest
 from src.conversion.project_source_paths import (
     ProjectSourcePathError,
@@ -21,6 +23,7 @@ from src.conversion.project_source_paths import (
     resolve_project_filesystem_source_path,
     resolve_project_sidecar_source_path,
     resolve_project_source_path,
+    validate_project_resource_source_path,
 )
 from src.conversion.resource_parent_metadata import (
     parse_gamemaker_resource_parent_metadata,
@@ -120,13 +123,6 @@ class BaseConverter(ABC):
                 self.diagnostics.add_from_log_message(message)
             self.log_callback(message)
 
-    def _safe_update_log(self, message: str) -> None:
-        """Thread-safe wrapper for update_log_callback. Use in multi-threaded converters."""
-        with self._lock:
-            if self.diagnostics is not None:
-                self.diagnostics.add_from_log_message(message)
-            self.update_log_callback(message)
-
     def _safe_progress(self, value: int | float) -> None:
         """Thread-safe wrapper for progress_callback. Use in multi-threaded converters."""
         with self._lock:
@@ -190,6 +186,172 @@ class BaseConverter(ABC):
                 field=field,
             )
             return None
+
+    def _resource_directories(
+        self,
+        root: ResolvedProjectSourcePath,
+        resource_type: Literal["font", "note", "shader", "sound"],
+    ) -> Iterator[tuple[ResolvedProjectSourcePath, list[ResolvedProjectSourcePath]]]:
+        """Walk in sorted depth-first order. Each scanner supplies the contained children to visit."""
+        pending = [root]
+        visited: set[str] = set()
+        while pending:
+            directory = pending.pop()
+            # Fonts validate the root and each child on discovery. The other scanners
+            # also recheck a queued directory immediately before processing it.
+            if resource_type != "font":
+                resolved = self._resolve_discovered_project_source(
+                    directory.filesystem_path,
+                    owner_source_path=directory.source_path,
+                    resource=None if resource_type == "note" else os.path.basename(directory.source_path),
+                    resource_type=resource_type,
+                    field=f"discovered {resource_type} directory",
+                )
+                if resolved is None or not os.path.isdir(resolved.filesystem_path):
+                    continue
+                directory = resolved
+            canonical = os.path.normcase(os.path.realpath(directory.filesystem_path))
+            if canonical in visited:
+                continue
+            visited.add(canonical)
+            children: list[ResolvedProjectSourcePath] = []
+            yield directory, children
+            pending.extend(reversed(children))
+
+    def _disk_metadata_file(
+        self,
+        entry: os.DirEntry[str],
+        directory: ResolvedProjectSourcePath,
+        children: list[ResolvedProjectSourcePath],
+        resource_type: Literal["font", "sound"],
+        *,
+        sidecar_extensions: tuple[str, ...] = (),
+    ) -> str | None:
+        """Classify a font or sound candidate only after resolving its source boundary."""
+        filename = entry.name
+        lower = filename.casefold()
+        metadata = lower.endswith(".yy") and not lower.endswith(".old.yy")
+        try:
+            is_directory = entry.is_dir(follow_symlinks=False)
+            is_link = entry.is_symlink()
+        except OSError:
+            return None
+        # A bundled font is checked when its owning YY references it.
+        if not metadata:
+            if not (is_link or is_directory):
+                return None
+            if is_link and lower.endswith(sidecar_extensions):
+                return None
+        resource = os.path.splitext(filename)[0] if metadata else filename
+        if resource_type == "font":
+            field = "discovered font .yy" if metadata else "discovered font directory"
+        else:
+            field = "discovered .yy" if metadata else "discovered sound entry"
+        resolved = self._resolve_discovered_project_source(
+            entry.path, owner_source_path=directory.source_path,
+            resource=resource, resource_type=resource_type, field=field,
+        )
+        if resolved is None:
+            return None
+        if os.path.isdir(resolved.filesystem_path):
+            # Reject escaping links above, and never descend through directory links.
+            if not is_link and not (metadata and resource_type == "font"):
+                children.append(resolved)
+            return None
+        if not metadata or not os.path.isfile(resolved.filesystem_path):
+            return None
+        if not self._source_has_resource_kind(
+            resolved, resource_type + "s", resource_type=resource_type,
+            rejected_path=entry.path, owner_source_path=directory.source_path, resource=resource, field=field,
+        ):
+            return None
+        return resolved.filesystem_path
+
+    def _source_has_resource_kind(
+        self,
+        resolved: ResolvedProjectSourcePath,
+        resource_kind: str,
+        *,
+        resource_type: str,
+        rejected_path: str,
+        owner_source_path: StrPath | None,
+        resource: str,
+        field: str | None,
+    ) -> bool:
+        # A converter can also resolve other families, e.g. a tileset's sprite.
+        try:
+            validate_project_resource_source_path(resolved, resource_kind)
+            return True
+        except ProjectSourcePathError as error:
+            self._report_source_path_rejection(
+                rejected_path, error, owner_source_path=owner_source_path,
+                resource=resource, resource_type=resource_type, field=field,
+            )
+            return False
+
+    def _resolve_declared_metadata(
+        self, resource_type: Literal["font", "note", "object", "shader", "sound"], resource: DeclaredResource,
+    ) -> tuple[ResolvedProjectSourcePath | None, str]:
+        """Return a usable .yy or the reason this candidate failed.
+
+        A converter can try another declaration before reporting an unavailable asset.
+        Path rejections are always reported immediately.
+        """
+        if resource.source_path is None:
+            return None, "its manifest source path was rejected"
+        resolved = self._resolve_project_source(
+            resource.source_path, owner_source_path=resource.owner_source_path, resource=resource.name,
+            resource_type=resource_type, field=resource.manifest_field,
+        )
+        if resolved is None:
+            return None, "its manifest source path is unavailable"
+
+        owner = resource.owner_source_path
+        field = resource.manifest_field
+        if resource_type == "object":
+            owner = owner or self.gm_project_path
+            field = field or "object.yy"
+        family = resource_type + "s"
+        if not self._source_has_resource_kind(
+            resolved, family, resource_type=resource_type, rejected_path=resource.source_path,
+            owner_source_path=owner, resource=resource.name, field=field,
+        ):
+            if resource_type == "font":
+                return None, "its manifest source path was rejected"
+            if resource_type == "object":
+                return None, "its manifest source path is unavailable"
+            reason = f"its manifest source path is outside the {family} resource family"
+            if resource_type != "sound":
+                reason += " or is not .yy metadata"
+            return None, reason
+        if not os.path.isfile(resolved.filesystem_path):
+            return None, f"metadata is missing at {resolved.source_path!r}"
+        return resolved, ""
+
+    def _report_unavailable_resource(self, resource_type: str, resource: DeclaredResource, *, reason: str) -> None:
+        message = f"Warning: Skipping manifest-declared GameMaker {resource_type} {resource.name!r} because {reason}."
+        if self.diagnostics is not None:
+            workaround = {
+                "note": (
+                    "Restore the declared GameMaker note .yy metadata and its companion .txt file "
+                    "inside the project root, or remove the stale YYP declaration."
+                ),
+                "shader": (
+                    "Restore the declared GameMaker shader .yy metadata and at least one .vsh or .fsh "
+                    "stage inside the project root, or remove the stale YYP declaration."
+                ),
+            }.get(
+                resource_type,
+                f"Restore the declared GameMaker {resource_type} .yy metadata inside the project root "
+                "or remove the stale YYP declaration.",
+            )
+            self.diagnostics.add(
+                "warning", f"GM2GD-{resource_type.upper()}-SOURCE-UNAVAILABLE", message,
+                source_path=self._diagnostic_source_path(resource.owner_source_path),
+                resource=resource.name, resource_type=resource_type,
+                manifest_entry=resource.manifest_field, workaround=workaround,
+            )
+        self._safe_log(message)
 
     def _report_source_path_rejection(
         self,
@@ -393,6 +555,15 @@ class BaseConverter(ABC):
         ):
             return None
 
+    @staticmethod
+    def _parent_subfolder(parent_path: str) -> str:
+        if parent_path.startswith("folders/"):
+            parent_path = parent_path[len("folders/"):]
+        if parent_path.endswith(".yy"):
+            parent_path = parent_path[:-len(".yy")]
+        parts = parent_path.split("/")
+        return generated_subfolder_path("/".join(parts[1:])) if len(parts) > 1 else ""
+
     def _get_subfolder_from_yy(self, yy_path: StrPath) -> str:
         """Extract the IDE subfolder path from a resource's .yy file.
 
@@ -409,15 +580,7 @@ class BaseConverter(ABC):
             metadata = parse_gamemaker_resource_parent_metadata(data)
             if not metadata.has_parent_path:
                 return ""
-            parent_path = metadata.parent_path
-            if parent_path.startswith('folders/'):
-                parent_path = parent_path[len('folders/'):]
-            if parent_path.endswith('.yy'):
-                parent_path = parent_path[:-len('.yy')]
-            parts = parent_path.split('/')
-            if len(parts) <= 1:
-                return ""
-            return generated_subfolder_path('/'.join(parts[1:]))
+            return self._parent_subfolder(metadata.parent_path)
         except (KeyError, TypeError, AttributeError):
             return ""
 

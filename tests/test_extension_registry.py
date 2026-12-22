@@ -29,6 +29,7 @@ from src.conversion.extension_registry import (
 from src.conversion.gamemaker_json import GameMakerJsonDocument, decode_gamemaker_json
 from src.conversion.json_values import JsonObject
 from src.conversion.project_source_paths import ResolvedProjectSourcePath
+from tests.converter_test_support import ProjectBoundaryCase, diagnostics_for
 
 
 def _write_file(path: str, content: str) -> None:
@@ -53,17 +54,7 @@ def _report_string(value: JsonObject, key: str) -> str:
     return result
 
 
-class TestExtensionRegistry(unittest.TestCase):
-    def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.outside_dir = tempfile.mkdtemp()
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-        shutil.rmtree(self.outside_dir)
-
+class TestExtensionRegistry(ProjectBoundaryCase):
     @staticmethod
     def _write_minimal_extension(path: str, name: str) -> None:
         _write_file(
@@ -86,11 +77,7 @@ class TestExtensionRegistry(unittest.TestCase):
     def _source_path_rejections(
         diagnostics: DiagnosticCollector,
     ):
-        return [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        return diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
 
     def _make_symlink(self, target: str, link_path: str) -> None:
         try:

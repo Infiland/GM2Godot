@@ -29,6 +29,7 @@ from src.conversion.scripts import (
     ScriptConverter,
     global_pragma_sources,
 )
+from tests.converter_test_support import assert_resource_counts, diagnostics_for
 from tests.godot_test_support import write_fixture_text as _write_text
 
 SNAP_BUFFER_READ_YAML_FIXTURE = (
@@ -274,11 +275,7 @@ class TestScriptConverter(unittest.TestCase):
         )
         self.assertEqual(result.resources.completed, 2)
         self.assertEqual(result.resources.skipped, 0)
-        unsupported = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-GML-UNSUPPORTED-CALL"
-        ]
+        unsupported = diagnostics_for(diagnostics, "GM2GD-GML-UNSUPPORTED-CALL")
         self.assertEqual(len(unsupported), 1)
         self.assertEqual(unsupported[0].severity, "warning")
         self.assertEqual(unsupported[0].api, "show_question")
@@ -347,15 +344,7 @@ class TestScriptConverter(unittest.TestCase):
 
         self.assertIsNone(converter.convert_all())
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, skipped=1)
         self.assertTrue(
             any(
                 "Skipping missing GameMaker asset scr_missing" in log
@@ -377,17 +366,7 @@ class TestScriptConverter(unittest.TestCase):
             registry_path,
             str(self.godot_dir / SCRIPT_REGISTRY_RELATIVE_PATH),
         )
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=1,
-                completed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=1, completed=1, skipped=1)
         self.assertTrue(
             (self.godot_dir / "scripts" / "game" / "scr_add.gd").is_file()
         )
@@ -599,11 +578,7 @@ class TestScriptConverter(unittest.TestCase):
         )
 
         self.assertEqual(selected, str(fallback_source))
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, "scripts/owner/custom.yy")
         self.assertEqual(rejected[0].manifest_entry, "preferred script source")
@@ -633,11 +608,7 @@ class TestScriptConverter(unittest.TestCase):
                 )
 
                 self.assertEqual(selected, str(fallback_source))
-                rejected = [
-                    diagnostic
-                    for diagnostic in diagnostics.diagnostics()
-                    if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-                ]
+                rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
                 self.assertEqual(len(rejected), 1, rejected)
                 self.assertEqual(rejected[0].source_path, owner_relative)
                 self.assertEqual(
@@ -688,11 +659,7 @@ class TestScriptConverter(unittest.TestCase):
             )
 
         self.assertEqual(selected, str(fallback_source))
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, "scripts/owner/custom.yy")
         self.assertEqual(rejected[0].manifest_entry, "discovered script source")
@@ -717,11 +684,7 @@ class TestScriptConverter(unittest.TestCase):
             )
 
         self.assertEqual(selected, str(fallback_source))
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, "scripts/owner/custom.yy")
         self.assertEqual(rejected[0].manifest_entry, "preferred script source")
@@ -744,11 +707,7 @@ class TestScriptConverter(unittest.TestCase):
             )
 
         self.assertIsNone(selected)
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].manifest_entry, "script .yy")
 

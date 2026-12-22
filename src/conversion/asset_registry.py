@@ -59,7 +59,7 @@ from src.conversion.included_file_paths import (
     canonical_included_file_lookup_path,
     plan_included_file_paths,
 )
-from src.conversion.json_values import JsonObject, JsonValue
+from src.conversion.json_values import JsonObject, JsonValue, json_float_or, json_int_or
 from src.conversion.managed_resource_outputs import (
     STALE_INVALIDATION_RESOURCE_KINDS,
     managed_gamemaker_resource_outputs,
@@ -924,23 +924,6 @@ class AssetRegistryConverter(BaseConverter):
             )
         return generation
 
-    def _filter_published_included_file_entries(
-        self,
-        entries: tuple[AssetRegistryEntry, ...],
-    ) -> tuple[
-        tuple[AssetRegistryEntry, ...],
-        tuple[_UnavailablePublishedIncludedFile, ...],
-    ]:
-        publication = self._prepare_published_entries(entries)
-        return publication.entries, publication.unavailable_included_files
-
-    def _included_file_output_matches_source(
-        self,
-        entry: AssetRegistryEntry,
-    ) -> tuple[bool, str]:
-        receipt, reason = self._included_file_content_receipt(entry)
-        return receipt is not None, reason
-
     def _included_file_content_receipt(
         self,
         entry: AssetRegistryEntry,
@@ -1176,21 +1159,6 @@ class AssetRegistryConverter(BaseConverter):
                 f"{entry.godot_path}"
             )
         return output_path, components
-
-    def _included_file_output_matches_at(
-        self,
-        output_path: str,
-        components: tuple[str, ...],
-        source_file: BinaryIO,
-    ) -> bool:
-        return (
-            self._included_file_output_receipt_at(
-                output_path,
-                components,
-                source_file,
-            )
-            is not None
-        )
 
     def _included_file_output_receipt_at(
         self,
@@ -3995,14 +3963,6 @@ class AssetRegistryConverter(BaseConverter):
             return None
         return int(digits)
 
-    @staticmethod
-    def _json_list(raw_data: JsonObject, keys: tuple[str, ...]) -> list[JsonValue]:
-        for key in keys:
-            value = raw_data.get(key)
-            if isinstance(value, list):
-                return list(value)
-        return []
-
     def _room_order_indices(self, resources: Iterable[_ProjectResource]) -> dict[str, int]:
         rooms = {resource.name for resource in resources if resource.kind == "rooms"}
         if not rooms:
@@ -4197,23 +4157,8 @@ class AssetRegistryConverter(BaseConverter):
                             tags.add(tag_name)
         return tuple(sorted(tags))
 
-    @staticmethod
-    def _metadata_float(value: JsonValue, default: float) -> float:
-        if not isinstance(value, (str, int, float)):
-            return default
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return default
-
-    @staticmethod
-    def _metadata_int(value: JsonValue, default: int) -> int:
-        if not isinstance(value, (str, int, float)):
-            return default
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return default
+    _metadata_float = staticmethod(json_float_or)
+    _metadata_int = staticmethod(json_int_or)
 
     @staticmethod
     def _metadata_string(value: JsonValue, default: str) -> str:

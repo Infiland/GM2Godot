@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import sys
 import tempfile
 import threading
@@ -29,15 +28,19 @@ from src.conversion.sprites import (
     SpriteParseResult,
     SpriteProcessResult,
 )
+from tests.converter_test_support import (
+    ProjectBoundaryCase,
+    ProjectDirectoryCase,
+    assert_resource_counts,
+    diagnostics_for,
+)
 
 
-class TestSpriteConverterBasic(unittest.TestCase):
+class TestSpriteConverterBasic(ProjectDirectoryCase):
     """Test SpriteConverter with a minimal fake GameMaker project."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         # Build a fake GM sprite directory structure:
         # sprites/test_sprite/layers/<layer_id>/
@@ -53,17 +56,8 @@ class TestSpriteConverterBasic(unittest.TestCase):
         img = Image.new("RGBA", (2, 2), "red")
         img.save(os.path.join(layer_dir, "frame0.png"), "PNG")
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self):
-        return SpriteConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(SpriteConverter)
 
     def test_converts_sprite_to_godot_dir(self):
         converter = self._make_converter()
@@ -98,16 +92,7 @@ class TestSpriteConverterBasic(unittest.TestCase):
         self.assertIn("test_sprite_1.png", scene)
         self.assertIn("test_sprite_2.png", scene)
         self.assertNotIn('path="res://sprites/test_sprite/test_sprite.png"', scene)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                completed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
 
     def test_frame_without_output_fails_logical_sprite_and_omits_scene(self):
         converter = self._make_converter()
@@ -120,16 +105,7 @@ class TestSpriteConverterBasic(unittest.TestCase):
             result = converter.convert_all()
 
         self.assertIsNone(result)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                failed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
         self.assertFalse(
             os.path.exists(
                 os.path.join(
@@ -186,14 +162,7 @@ class TestSpriteConverterBasic(unittest.TestCase):
             os.path.join(bad_layer_dir, "frame0.png"),
             "PNG",
         )
-        converter = SpriteConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-        )
+        converter = self.make_converter(SpriteConverter, max_workers=1)
         original_process_sprite = converter._process_sprite
 
         def process_sprite(
@@ -234,17 +203,7 @@ class TestSpriteConverterBasic(unittest.TestCase):
                 )
             )
         )
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=2,
-                completed=1,
-                failed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=1, failed=1)
 
     def test_scene_exception_fails_bad_sprite_after_safe_sibling_completes(self):
         bad_layer_dir = os.path.join(
@@ -259,14 +218,7 @@ class TestSpriteConverterBasic(unittest.TestCase):
             os.path.join(bad_layer_dir, "frame0.png"),
             "PNG",
         )
-        converter = SpriteConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-        )
+        converter = self.make_converter(SpriteConverter, max_workers=1)
         original_generate_scene = converter._generate_sprite_scene
 
         def generate_scene(
@@ -311,17 +263,7 @@ class TestSpriteConverterBasic(unittest.TestCase):
                 )
             )
         )
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=2,
-                completed=1,
-                failed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=1, failed=1)
 
     def test_empty_layers_directory_does_not_create_phantom_sprite(self):
         """The structural layers directory must not be mistaken for a sprite."""
@@ -334,12 +276,11 @@ class TestSpriteConverterBasic(unittest.TestCase):
         self.assertEqual(set(converter._find_all_sprite_images()), {"test_sprite"})
 
 
-class TestSpriteConverterCompactLogging(unittest.TestCase):
+class TestSpriteConverterCompactLogging(ProjectDirectoryCase):
     """Test SpriteConverter with compact logging enabled."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
+        super().setUp()
         self.log_messages: list[str] = []
         self.update_messages: list[str] = []
 
@@ -353,10 +294,6 @@ class TestSpriteConverterCompactLogging(unittest.TestCase):
                 os.makedirs(layer_dir)
                 img = Image.new("RGBA", (2, 2), "red")
                 img.save(os.path.join(layer_dir, f"frame{i}.png"), "PNG")
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def test_compact_logging_uses_progress_messages(self):
         converter = SpriteConverter(
@@ -395,28 +332,17 @@ class TestSpriteConverterCompactLogging(unittest.TestCase):
         self.assertEqual(len(converted_messages), 4)  # 2 sprites x 2 frames
 
 
-class TestSpriteConverterEmpty(unittest.TestCase):
+class TestSpriteConverterEmpty(ProjectDirectoryCase):
     """When the sprites folder is empty the converter should log an error, not crash."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         # Create the sprites folder but leave it empty
         os.makedirs(os.path.join(self.gm_dir, "sprites"))
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_empty_sprites_no_crash(self):
-        converter = SpriteConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(SpriteConverter)
         converter.convert_all()  # should not raise
 
         # Should log the "not found" message
@@ -443,7 +369,7 @@ def _make_yy_content(sprite_name: str, frame_guids: list[str], layer_guids: list
         frames=frames_json, layers=layers_json, name=sprite_name)
 
 
-class TestSpriteConverterFrameOrdering(unittest.TestCase):
+class TestSpriteConverterFrameOrdering(ProjectDirectoryCase):
     """Test that sprite frames are ordered according to the .yy file."""
 
     # GUIDs chosen so alphabetical order (aa, bb, cc) differs from .yy order (cc, aa, bb)
@@ -456,9 +382,7 @@ class TestSpriteConverterFrameOrdering(unittest.TestCase):
     FRAME_COLORS = ["red", "green", "blue"]
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         sprite_dir = os.path.join(self.gm_dir, "sprites", "ordered_sprite")
         os.makedirs(sprite_dir)
@@ -476,17 +400,8 @@ class TestSpriteConverterFrameOrdering(unittest.TestCase):
             img = Image.new("RGBA", (2, 2), color)
             img.save(os.path.join(frame_dir, self.LAYER_GUID + ".png"), "PNG")
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self):
-        return SpriteConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(SpriteConverter)
 
     def test_frame_order_matches_yy_file(self):
         converter = self._make_converter()
@@ -541,7 +456,7 @@ class TestSpriteConverterFrameOrdering(unittest.TestCase):
         self.assertEqual(len(png_files), 3)
 
 
-class TestSpriteConverterMultiLayer(unittest.TestCase):
+class TestSpriteConverterMultiLayer(ProjectDirectoryCase):
     """Test that multi-layer sprites composite visible layers."""
 
     FRAME_GUID = "aaaaaaaa-0000-0000-0000-000000000000"
@@ -550,9 +465,7 @@ class TestSpriteConverterMultiLayer(unittest.TestCase):
     LAYER_HIDDEN = "11111111-0000-0000-0000-000000000000"
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         sprite_dir = os.path.join(self.gm_dir, "sprites", "multi_layer")
         os.makedirs(sprite_dir)
@@ -579,17 +492,8 @@ class TestSpriteConverterMultiLayer(unittest.TestCase):
         img.putpixel((1, 0), (0, 0, 255, 255))
         img.save(os.path.join(frame_dir, self.LAYER_VISIBLE_B + ".png"), "PNG")
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_composites_visible_layers_and_ignores_hidden_layers(self):
-        converter = SpriteConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(SpriteConverter)
         converter.convert_all()
 
         godot_dir = os.path.join(self.godot_dir, "sprites", "multi_layer")
@@ -603,22 +507,12 @@ class TestSpriteConverterMultiLayer(unittest.TestCase):
             self.assertEqual(cast(tuple[int, int, int, int], converted.getpixel((1, 1)))[3], 0)
 
 
-class TestParseSpriteYY(unittest.TestCase):
+class TestParseSpriteYY(ProjectDirectoryCase):
     """Test _parse_sprite_yy directly."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.converter = SpriteConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: None,
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
+        super().setUp()
+        self.converter = self.make_converter(SpriteConverter, log_callback=lambda msg: None)
 
     def _write_yy(self, sprite_name: str, content: str) -> None:
         sprite_dir = os.path.join(self.gm_dir, "sprites", sprite_name)
@@ -700,24 +594,11 @@ def _make_sprite_on_disk(gm_dir: str, sprite_name: str,
     img.save(os.path.join(layer_dir, "frame0.png"), "PNG")
 
 
-class TestGetValidSpriteNames(unittest.TestCase):
+class TestGetValidSpriteNames(ProjectDirectoryCase):
     """Test _get_valid_sprite_names() parsing of .yyp files."""
 
-    def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self):
-        return SpriteConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: None,
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(SpriteConverter, log_callback=lambda msg: None)
 
     def test_returns_sprite_names_from_yyp(self):
         sound_resource = '{"id":{"name":"snd_explosion","path":"sounds/snd_explosion/snd_explosion.yy",},}'
@@ -789,25 +670,11 @@ class TestGetValidSpriteNames(unittest.TestCase):
         self.assertEqual(result, {"s_inside": ""})
 
 
-class TestSpriteConverterFiltering(unittest.TestCase):
+class TestSpriteConverterFiltering(ProjectDirectoryCase):
     """Test that orphaned sprites are filtered out based on .yyp."""
 
-    def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self):
-        return SpriteConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(SpriteConverter)
 
     def test_skips_orphaned_sprites(self):
         _make_sprite_on_disk(self.gm_dir, "s_valid1")
@@ -917,17 +784,7 @@ class TestSpriteConverterFiltering(unittest.TestCase):
                 for log in self.logs
             )
         )
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=1,
-                completed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=1, completed=1, skipped=1)
 
     def test_missing_only_declared_sprite_makes_conversion_partial(self):
         with open(
@@ -995,29 +852,13 @@ class TestSpriteConverterFiltering(unittest.TestCase):
         ) as yyp_file:
             yyp_file.write(_make_yyp_content(["s_safe", "s_missing"]))
         diagnostics = DiagnosticCollector()
-        converter = SpriteConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda message: self.logs.append(str(message)),
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            diagnostics=diagnostics,
-            max_workers=1,
+        converter = self.make_converter(
+            SpriteConverter, log_callback=lambda message: self.logs.append(str(message)), diagnostics=diagnostics, max_workers=1,
         )
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=1,
-                completed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=1, completed=1, skipped=1)
         self.assertTrue(
             os.path.isfile(
                 os.path.join(
@@ -1038,11 +879,7 @@ class TestSpriteConverterFiltering(unittest.TestCase):
                 os.path.join(self.godot_dir, "sprites", "s_orphan")
             )
         )
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SPRITE-SOURCE-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-SPRITE-SOURCE-UNAVAILABLE")
         self.assertEqual(len(unavailable), 1)
         self.assertEqual(unavailable[0].resource, "s_missing")
         self.assertTrue(any("s_orphan" in log for log in self.logs))
@@ -1072,23 +909,13 @@ class TestSpriteConverterFiltering(unittest.TestCase):
                 yyp_file,
             )
         diagnostics = DiagnosticCollector()
-        converter = SpriteConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda message: self.logs.append(str(message)),
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            diagnostics=diagnostics,
+        converter = self.make_converter(
+            SpriteConverter, log_callback=lambda message: self.logs.append(str(message)), diagnostics=diagnostics,
         )
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, skipped=1),
-        )
+        assert_resource_counts(self, converter, requested=1, skipped=1)
         self.assertTrue(
             any(
                 diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
@@ -1112,7 +939,7 @@ class TestSpriteConverterFiltering(unittest.TestCase):
         )
 
 
-class TestSpriteGeneratedPathCollisions(unittest.TestCase):
+class TestSpriteGeneratedPathCollisions(ProjectDirectoryCase):
     SPRITES = {
         "Foo-Bar": (255, 0, 0, 255),
         "Foo_Bar": (0, 128, 0, 255),
@@ -1120,8 +947,7 @@ class TestSpriteGeneratedPathCollisions(unittest.TestCase):
     }
 
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
+        super().setUp()
 
         for index, (sprite_name, color) in enumerate(self.SPRITES.items()):
             frame_guid = f"frame-{index}"
@@ -1139,19 +965,8 @@ class TestSpriteGeneratedPathCollisions(unittest.TestCase):
         with open(os.path.join(self.gm_dir, "CollisionTest.yyp"), "w", encoding="utf-8") as yyp_file:
             yyp_file.write(_make_yyp_content(list(self.SPRITES)))
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_emitted_sprites_match_collision_safe_index_and_registry_paths(self) -> None:
-        SpriteConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda _message: None,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-        ).convert_all()
+        self.make_converter(SpriteConverter, log_callback=lambda _message: None, max_workers=1).convert_all()
         resource_index = GameMakerResourceIndex(
             self.gm_dir,
             self.godot_dir,
@@ -1159,13 +974,7 @@ class TestSpriteGeneratedPathCollisions(unittest.TestCase):
             progress_callback=lambda _value: None,
             conversion_running=lambda: True,
         ).build()
-        registry_entries = AssetRegistryConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda _message: None,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-        ).build_entries()
+        registry_entries = self.make_converter(AssetRegistryConverter, log_callback=lambda _message: None).build_entries()
 
         index_paths = {
             name: resource_index.resolve_godot_path("sprites", name)
@@ -1214,14 +1023,7 @@ class TestSpriteGeneratedPathCollisions(unittest.TestCase):
         with open(os.path.join(self.gm_dir, "CollisionTest.yyp"), "w", encoding="utf-8") as yyp_file:
             yyp_file.write(_make_yyp_content([missing_sprite, *self.SPRITES]))
 
-        SpriteConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda _message: None,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-        ).convert_all()
+        self.make_converter(SpriteConverter, log_callback=lambda _message: None, max_workers=1).convert_all()
         resource_index = GameMakerResourceIndex(
             self.gm_dir,
             self.godot_dir,
@@ -1229,13 +1031,7 @@ class TestSpriteGeneratedPathCollisions(unittest.TestCase):
             progress_callback=lambda _value: None,
             conversion_running=lambda: True,
         ).build()
-        registry_entries = AssetRegistryConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda _message: None,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-        ).build_entries()
+        registry_entries = self.make_converter(AssetRegistryConverter, log_callback=lambda _message: None).build_entries()
 
         index_paths = {
             name: resource_index.resolve_godot_path("sprites", name)
@@ -1381,30 +1177,13 @@ def _make_yy_content_with_sequence(sprite_name: str, frame_guids: list[str], lay
     )
 
 
-class TestSpriteConverterSourcePathContainment(unittest.TestCase):
-    def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.outside_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-        shutil.rmtree(self.outside_dir)
-
+class TestSpriteConverterSourcePathContainment(ProjectBoundaryCase):
     def _make_converter(
         self,
         diagnostics: DiagnosticCollector | None = None,
     ) -> SpriteConverter:
-        return SpriteConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=diagnostics,
+        return self.make_converter(
+            SpriteConverter, log_callback=self.logs.append, max_workers=1, diagnostics=diagnostics,
         )
 
     def _write_yyp(self, resources: list[dict[str, object]]) -> str:
@@ -1429,11 +1208,7 @@ class TestSpriteConverterSourcePathContainment(unittest.TestCase):
     def _rejections(
         diagnostics: DiagnosticCollector,
     ) -> list[ConversionDiagnostic]:
-        return [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        return diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
 
     def test_manifest_discovery_reads_selected_yyp_once(self) -> None:
         yyp_path = self._write_yyp([])
@@ -1998,22 +1773,12 @@ class TestSpriteConverterSourcePathContainment(unittest.TestCase):
         )
 
 
-class TestParseCollisionData(unittest.TestCase):
+class TestParseCollisionData(ProjectDirectoryCase):
     """Test _parse_collision_data() directly."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.converter = SpriteConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: None,
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
+        super().setUp()
+        self.converter = self.make_converter(SpriteConverter, log_callback=lambda msg: None)
 
     def _write_yy(self, sprite_name: str, content: str) -> None:
         sprite_dir = os.path.join(self.gm_dir, "sprites", sprite_name)
@@ -2147,22 +1912,12 @@ class TestComputeOriginOffset(unittest.TestCase):
         )
 
 
-class TestGenerateSpriteScene(unittest.TestCase):
+class TestGenerateSpriteScene(ProjectDirectoryCase):
     """Test _generate_sprite_scene() .tscn file creation."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.converter = SpriteConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: None,
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
+        super().setUp()
+        self.converter = self.make_converter(SpriteConverter, log_callback=lambda msg: None)
 
     def _make_collision_data(self, collision_kind: int = 1, bbox_left: int = 0, bbox_right: int = 31,
                               bbox_top: int = 0, bbox_bottom: int = 31, width: int = 32, height: int = 32,
@@ -2416,23 +2171,12 @@ class TestGenerateSpriteScene(unittest.TestCase):
     def test_unreadable_precise_source_emits_structured_fallback_diagnostic(self):
         diagnostics = DiagnosticCollector()
         logs: list[str] = []
-        converter = SpriteConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            diagnostics=diagnostics,
-        )
+        converter = self.make_converter(SpriteConverter, log_callback=logs.append, diagnostics=diagnostics)
         data = self._make_collision_data(collision_kind=4)
 
         converter._generate_sprite_scene("spr_missing_mask", data, 1)
 
-        precise_diagnostics = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SPRITE-PRECISE-MASK-FALLBACK"
-        ]
+        precise_diagnostics = diagnostics_for(diagnostics, "GM2GD-SPRITE-PRECISE-MASK-FALLBACK")
         self.assertEqual(len(precise_diagnostics), 1)
         self.assertEqual(precise_diagnostics[0].issue_number, 705)
         self.assertIn("could not be represented exactly", precise_diagnostics[0].message)
@@ -2451,22 +2195,12 @@ class TestGenerateSpriteScene(unittest.TestCase):
         self.assertNotIn("metadata/gamemaker_precise_mask = true", content)
 
 
-class TestParseAnimationData(unittest.TestCase):
+class TestParseAnimationData(ProjectDirectoryCase):
     """Test _parse_animation_data() directly."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.converter = SpriteConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: None,
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
+        super().setUp()
+        self.converter = self.make_converter(SpriteConverter, log_callback=lambda msg: None)
 
     def _write_yy(self, sprite_name: str, content: str) -> None:
         sprite_dir = os.path.join(self.gm_dir, "sprites", sprite_name)
@@ -2563,22 +2297,12 @@ class TestComputeGodotFps(unittest.TestCase):
         self.assertEqual(SpriteConverter._compute_godot_fps(data), 0.0)
 
 
-class TestGenerateAnimatedScene(unittest.TestCase):
+class TestGenerateAnimatedScene(ProjectDirectoryCase):
     """Test animated and static scene generation."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.converter = SpriteConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: None,
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
+        super().setUp()
+        self.converter = self.make_converter(SpriteConverter, log_callback=lambda msg: None)
 
     def _make_collision_data(self, collision_kind: int = 1, bbox_left: int = 0, bbox_right: int = 31,
                               bbox_top: int = 0, bbox_bottom: int = 31, width: int = 32, height: int = 32,
@@ -2728,19 +2452,13 @@ class TestGenerateAnimatedScene(unittest.TestCase):
         self.assertNotIn('AnimatedSprite2D', content)
 
 
-class TestTypedSpriteViewsIntegration(unittest.TestCase):
+class TestTypedSpriteViewsIntegration(ProjectDirectoryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         self.converter = SpriteConverter(self.gm_dir, self.godot_dir, log_callback=self.logs.append,
                                          conversion_running=lambda: True)
         self.yy_path = os.path.join(self.gm_dir, "sprites", "typed", "typed.yy")
         os.makedirs(os.path.dirname(self.yy_path))
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _write_typed_sprite(self, source: str) -> None:
         with open(self.yy_path, "w", encoding="utf-8") as stream:

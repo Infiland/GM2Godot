@@ -1,7 +1,6 @@
 # pyright: reportPrivateUsage=false
 
 import os
-import shutil
 import stat
 import sys
 import tempfile
@@ -11,7 +10,6 @@ from unittest.mock import patch
 if (PROJECT_ROOT := os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from src.conversion.conversion_outcome import ConversionCounts
 from src.conversion.diagnostics import ConversionDiagnostic, DiagnosticCollector
 from src.conversion.included_files import IncludedFilesConverter
 from src.conversion.included_files_parts import (
@@ -22,15 +20,14 @@ from src.conversion.included_files_parts import (
     stat_metadata as _included_metadata,
 )
 from tests import included_files_support as _included_support
+from tests.converter_test_support import ProjectBoundaryCase, assert_resource_counts, diagnostics_for
 
 _included_files_transaction_debris = _included_support.included_files_transaction_debris
 
 
-class TestIncludedFilesConverterOutputContainment(unittest.TestCase):
+class TestIncludedFilesConverterOutputContainment(ProjectBoundaryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.outside_dir = tempfile.mkdtemp()
+        super().setUp()
         self.datafiles_dir = os.path.join(self.gm_dir, "datafiles")
         os.makedirs(self.datafiles_dir)
         self.source_path = os.path.join(self.datafiles_dir, "payload.bin")
@@ -42,12 +39,6 @@ class TestIncludedFilesConverterOutputContainment(unittest.TestCase):
             self.source_path,
             ns=(1_700_000_000_123_456_789, 1_700_000_001_987_654_321),
         )
-        self.logs: list[str] = []
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-        shutil.rmtree(self.outside_dir)
 
     def _convert(
         self,
@@ -56,14 +47,8 @@ class TestIncludedFilesConverterOutputContainment(unittest.TestCase):
         expect_failure: bool = False,
     ) -> tuple[IncludedFilesConverter, DiagnosticCollector]:
         diagnostics = DiagnosticCollector()
-        converter = IncludedFilesConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=diagnostics,
+        converter = self.make_converter(
+            IncludedFilesConverter, log_callback=self.logs.append, max_workers=1, diagnostics=diagnostics,
         )
         def convert() -> None:
             if force_fallback:
@@ -87,11 +72,7 @@ class TestIncludedFilesConverterOutputContainment(unittest.TestCase):
     def _output_rejections(
         diagnostics: DiagnosticCollector,
     ) -> list[ConversionDiagnostic]:
-        return [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-INCLUDED-FILE-OUTPUT-REJECTED"
-        ]
+        return diagnostics_for(diagnostics, "GM2GD-INCLUDED-FILE-OUTPUT-REJECTED")
 
     def _make_symlink(self, target: str, link_path: str) -> None:
         try:
@@ -132,16 +113,8 @@ class TestIncludedFilesConverterOutputContainment(unittest.TestCase):
         completed: int = 0,
         rejection_count: int | None = None,
     ) -> None:
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=requested,
-                executed=requested,
-                completed=completed,
-                failed=requested - completed,
-            ),
+        assert_resource_counts(
+            self, converter, requested=requested, executed=requested, completed=completed, failed=requested - completed,
         )
         rejections = self._output_rejections(diagnostics)
         expected_rejections = (
@@ -188,12 +161,7 @@ class TestIncludedFilesConverterOutputContainment(unittest.TestCase):
                         output_stat.st_mtime_ns,
                         source_stat.st_mtime_ns,
                     )
-                self.assertEqual(
-                    converter.conversion_step_result(
-                        finalize_unfinished_as=None,
-                    ).resources,
-                    ConversionCounts(requested=1, executed=1, completed=1),
-                )
+                assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
                 self.assertEqual(self._output_rejections(diagnostics), [])
 
     def test_rejects_redirected_included_files_root(self) -> None:
@@ -297,12 +265,7 @@ class TestIncludedFilesConverterOutputContainment(unittest.TestCase):
                     os.stat(outside_output).st_ino,
                     os.stat(output_path).st_ino,
                 )
-                self.assertEqual(
-                    converter.conversion_step_result(
-                        finalize_unfinished_as=None,
-                    ).resources,
-                    ConversionCounts(requested=1, executed=1, completed=1),
-                )
+                assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
                 self.assertEqual(self._output_rejections(diagnostics), [])
 
     def test_late_final_output_swap_is_rejected_without_external_mutation(
@@ -334,14 +297,8 @@ class TestIncludedFilesConverterOutputContainment(unittest.TestCase):
             original_verify(directory_fd, filename, expected_identity)
 
         diagnostics = DiagnosticCollector()
-        converter = IncludedFilesConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=diagnostics,
+        converter = self.make_converter(
+            IncludedFilesConverter, log_callback=self.logs.append, max_workers=1, diagnostics=diagnostics,
         )
         with patch.object(
             _included_metadata,
@@ -403,14 +360,8 @@ class TestIncludedFilesConverterOutputContainment(unittest.TestCase):
             original_verify(project_path, directory_path, directory_fd)
 
         diagnostics = DiagnosticCollector()
-        converter = IncludedFilesConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=diagnostics,
+        converter = self.make_converter(
+            IncludedFilesConverter, log_callback=self.logs.append, max_workers=1, diagnostics=diagnostics,
         )
         with patch.object(
             _included_file_publication,
@@ -494,14 +445,8 @@ class TestIncludedFilesConverterOutputContainment(unittest.TestCase):
             )
 
         diagnostics = DiagnosticCollector()
-        converter = IncludedFilesConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=diagnostics,
+        converter = self.make_converter(
+            IncludedFilesConverter, log_callback=self.logs.append, max_workers=1, diagnostics=diagnostics,
         )
         with (
             patch.object(
@@ -562,14 +507,8 @@ class TestIncludedFilesConverterOutputContainment(unittest.TestCase):
             original_verify(path, expected_identity)
 
         diagnostics = DiagnosticCollector()
-        converter = IncludedFilesConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=diagnostics,
+        converter = self.make_converter(
+            IncludedFilesConverter, log_callback=self.logs.append, max_workers=1, diagnostics=diagnostics,
         )
         with (
             patch.object(
@@ -632,14 +571,8 @@ class TestIncludedFilesConverterOutputContainment(unittest.TestCase):
             original_verify(identities)
 
         diagnostics = DiagnosticCollector()
-        converter = IncludedFilesConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=diagnostics,
+        converter = self.make_converter(
+            IncludedFilesConverter, log_callback=self.logs.append, max_workers=1, diagnostics=diagnostics,
         )
         with (
             patch.object(
@@ -702,14 +635,8 @@ class TestIncludedFilesConverterOutputContainment(unittest.TestCase):
             )
 
         diagnostics = DiagnosticCollector()
-        converter = IncludedFilesConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=diagnostics,
+        converter = self.make_converter(
+            IncludedFilesConverter, log_callback=self.logs.append, max_workers=1, diagnostics=diagnostics,
         )
         try:
             with (
@@ -790,14 +717,8 @@ class TestIncludedFilesConverterOutputContainment(unittest.TestCase):
             )
 
         diagnostics = DiagnosticCollector()
-        converter = IncludedFilesConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=diagnostics,
+        converter = self.make_converter(
+            IncludedFilesConverter, log_callback=self.logs.append, max_workers=1, diagnostics=diagnostics,
         )
         project_identity = (
             _included_file_publication.ensure_included_output_project_root(

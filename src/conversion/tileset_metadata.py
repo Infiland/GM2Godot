@@ -4,43 +4,40 @@ import posixpath
 from dataclasses import dataclass, field
 
 from src.conversion.json_fields import (
-    MISSING,
+    CapturedJsonField,
     JsonFieldError,
     JsonMissing,
+    capture_field,
     field_value,
     required_object,
     required_string,
 )
-from src.conversion.json_values import JsonObject, JsonValue
-
-
-@dataclass(frozen=True)
-class _CapturedTilesetField:
-    present: bool = False
-    value: JsonValue = None
-
-    @property
-    def state(self) -> JsonValue | JsonMissing:
-        return self.value if self.present else MISSING
+from src.conversion.json_values import (
+    JsonObject,
+    JsonValue,
+    coerce_json_int as _python_int,
+    empty_json_object,
+    layout_integer as _room_layout_integer,
+)
 
 
 @dataclass(frozen=True)
 class _TilesetConversionInputs:
-    tile_width: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
-    tile_height: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
-    tile_hsep: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
-    tile_vsep: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
-    tile_xoff: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
-    tile_yoff: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
-    tile_count: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
-    out_columns: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
-    tile_animation_frames: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
-    tile_animation_speed: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
-    brushes: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
-    auto_tile_sets: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
-    tile_set_collisions: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
-    out_tile_hborder: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
-    out_tile_vborder: _CapturedTilesetField = field(default_factory=_CapturedTilesetField)
+    tile_width: CapturedJsonField = field(default_factory=CapturedJsonField)
+    tile_height: CapturedJsonField = field(default_factory=CapturedJsonField)
+    tile_hsep: CapturedJsonField = field(default_factory=CapturedJsonField)
+    tile_vsep: CapturedJsonField = field(default_factory=CapturedJsonField)
+    tile_xoff: CapturedJsonField = field(default_factory=CapturedJsonField)
+    tile_yoff: CapturedJsonField = field(default_factory=CapturedJsonField)
+    tile_count: CapturedJsonField = field(default_factory=CapturedJsonField)
+    out_columns: CapturedJsonField = field(default_factory=CapturedJsonField)
+    tile_animation_frames: CapturedJsonField = field(default_factory=CapturedJsonField)
+    tile_animation_speed: CapturedJsonField = field(default_factory=CapturedJsonField)
+    brushes: CapturedJsonField = field(default_factory=CapturedJsonField)
+    auto_tile_sets: CapturedJsonField = field(default_factory=CapturedJsonField)
+    tile_set_collisions: CapturedJsonField = field(default_factory=CapturedJsonField)
+    out_tile_hborder: CapturedJsonField = field(default_factory=CapturedJsonField)
+    out_tile_vborder: CapturedJsonField = field(default_factory=CapturedJsonField)
 
 
 @dataclass(frozen=True)
@@ -75,17 +72,13 @@ def parse_gamemaker_tileset_sprite_reference(
     )
 
 
-def _empty_json_object() -> JsonObject:
-    return {}
-
-
 @dataclass(frozen=True)
 class GameMakerTilesetMetadata:
     sprite_name: str | None = None
     tile_width: int = 0
     tile_height: int = 0
     parent_path: str = ""
-    raw_data: JsonObject = field(default_factory=_empty_json_object)
+    raw_data: JsonObject = field(default_factory=empty_json_object)
     source_context: str = field(default="", repr=False, compare=False)
     _conversion_inputs: _TilesetConversionInputs = field(
         default_factory=_TilesetConversionInputs, repr=False, compare=False
@@ -95,27 +88,21 @@ class GameMakerTilesetMetadata:
         """Apply the original fifteen conversions in their evaluation order."""
         inputs = self._conversion_inputs
         return TilesetConversionFields(
-            tile_width=_python_int(_optional_conversion_value(inputs.tile_width, 16)),
-            tile_height=_python_int(_optional_conversion_value(inputs.tile_height, 16)),
-            tile_hsep=_python_int(_optional_conversion_value(inputs.tile_hsep, 0)),
-            tile_vsep=_python_int(_optional_conversion_value(inputs.tile_vsep, 0)),
-            tile_xoff=_python_int(_optional_conversion_value(inputs.tile_xoff, 0)),
-            tile_yoff=_python_int(_optional_conversion_value(inputs.tile_yoff, 0)),
-            tile_count=_python_int(_optional_conversion_value(inputs.tile_count, 0)),
-            out_columns=_python_int(_optional_conversion_value(inputs.out_columns, 0)),
-            tile_animation_frames=_json_object_list(
-                _optional_conversion_value(inputs.tile_animation_frames, None)
-            ),
-            tile_animation_speed=_animation_speed(
-                _optional_conversion_value(inputs.tile_animation_speed, None)
-            ),
-            brushes=_json_object_list(_optional_conversion_value(inputs.brushes, None)),
-            auto_tile_sets=_json_object_list(_optional_conversion_value(inputs.auto_tile_sets, None)),
-            tile_set_collisions=_json_object_list(
-                _optional_conversion_value(inputs.tile_set_collisions, None)
-            ),
-            out_tile_hborder=_python_int(_optional_conversion_value(inputs.out_tile_hborder, 0)),
-            out_tile_vborder=_python_int(_optional_conversion_value(inputs.out_tile_vborder, 0)),
+            tile_width=_python_int(inputs.tile_width.value_or(16)),
+            tile_height=_python_int(inputs.tile_height.value_or(16)),
+            tile_hsep=_python_int(inputs.tile_hsep.value_or(0)),
+            tile_vsep=_python_int(inputs.tile_vsep.value_or(0)),
+            tile_xoff=_python_int(inputs.tile_xoff.value_or(0)),
+            tile_yoff=_python_int(inputs.tile_yoff.value_or(0)),
+            tile_count=_python_int(inputs.tile_count.value_or(0)),
+            out_columns=_python_int(inputs.out_columns.value_or(0)),
+            tile_animation_frames=_json_object_list(inputs.tile_animation_frames.value_or(None)),
+            tile_animation_speed=_animation_speed(inputs.tile_animation_speed.value_or(None)),
+            brushes=_json_object_list(inputs.brushes.value_or(None)),
+            auto_tile_sets=_json_object_list(inputs.auto_tile_sets.value_or(None)),
+            tile_set_collisions=_json_object_list(inputs.tile_set_collisions.value_or(None)),
+            out_tile_hborder=_python_int(inputs.out_tile_hborder.value_or(0)),
+            out_tile_vborder=_python_int(inputs.out_tile_vborder.value_or(0)),
         )
 
 
@@ -138,14 +125,7 @@ class TilesetConversionFields:
     out_tile_vborder: int
 
 
-def _capture_tileset_field(data: JsonObject, key: str) -> _CapturedTilesetField:
-    value = field_value(data, key)
-    if isinstance(value, JsonMissing):
-        return _CapturedTilesetField()
-    return _CapturedTilesetField(present=True, value=value)
-
-
-def _summary_integer(value: _CapturedTilesetField) -> int:
+def _summary_integer(value: CapturedJsonField) -> int:
     return value.value if isinstance(value.value, int) else 0
 
 
@@ -162,21 +142,21 @@ def parse_gamemaker_tileset_metadata(
 ) -> GameMakerTilesetMetadata:
     """Capture validated JSON after owner reference callbacks, without coercion."""
     inputs = _TilesetConversionInputs(
-        tile_width=_capture_tileset_field(data, "tileWidth"),
-        tile_height=_capture_tileset_field(data, "tileHeight"),
-        tile_hsep=_capture_tileset_field(data, "tilehsep"),
-        tile_vsep=_capture_tileset_field(data, "tilevsep"),
-        tile_xoff=_capture_tileset_field(data, "tilexoff"),
-        tile_yoff=_capture_tileset_field(data, "tileyoff"),
-        tile_count=_capture_tileset_field(data, "tile_count"),
-        out_columns=_capture_tileset_field(data, "out_columns"),
-        tile_animation_frames=_capture_tileset_field(data, "tileAnimationFrames"),
-        tile_animation_speed=_capture_tileset_field(data, "tileAnimationSpeed"),
-        brushes=_capture_tileset_field(data, "brushes"),
-        auto_tile_sets=_capture_tileset_field(data, "autoTileSets"),
-        tile_set_collisions=_capture_tileset_field(data, "tileSetCollisions"),
-        out_tile_hborder=_capture_tileset_field(data, "out_tilehborder"),
-        out_tile_vborder=_capture_tileset_field(data, "out_tilevborder"),
+        tile_width=capture_field(data, "tileWidth"),
+        tile_height=capture_field(data, "tileHeight"),
+        tile_hsep=capture_field(data, "tilehsep"),
+        tile_vsep=capture_field(data, "tilevsep"),
+        tile_xoff=capture_field(data, "tilexoff"),
+        tile_yoff=capture_field(data, "tileyoff"),
+        tile_count=capture_field(data, "tile_count"),
+        out_columns=capture_field(data, "out_columns"),
+        tile_animation_frames=capture_field(data, "tileAnimationFrames"),
+        tile_animation_speed=capture_field(data, "tileAnimationSpeed"),
+        brushes=capture_field(data, "brushes"),
+        auto_tile_sets=capture_field(data, "autoTileSets"),
+        tile_set_collisions=capture_field(data, "tileSetCollisions"),
+        out_tile_hborder=capture_field(data, "out_tilehborder"),
+        out_tile_vborder=capture_field(data, "out_tilevborder"),
     )
     reference = parse_gamemaker_tileset_sprite_reference(data, source_context=source_context)
     name = reference.name_value
@@ -188,19 +168,6 @@ def parse_gamemaker_tileset_metadata(
         raw_data=data,
         source_context=source_context,
         _conversion_inputs=inputs,
-    )
-
-
-def _optional_conversion_value(value: _CapturedTilesetField, default: JsonValue) -> JsonValue:
-    state = value.state
-    return default if isinstance(state, JsonMissing) else state
-
-
-def _python_int(value: JsonValue) -> int:
-    if isinstance(value, (str, int, float)):
-        return int(value)
-    raise TypeError(
-        f"int() argument must be a string, a bytes-like object or a real number, not '{type(value).__name__}'"
     )
 
 
@@ -234,15 +201,6 @@ def tileset_source_grid_count(image_size: int, offset: int, tile_size: int, sepa
     if tile_size <= 0 or step <= 0 or image_size - offset < tile_size:
         return 0
     return 1 + (image_size - offset - tile_size) // step
-
-
-def _room_layout_integer(value: JsonValue) -> int:
-    try:
-        if isinstance(value, (str, int, float)):
-            return int(float(value))
-        return 0
-    except (TypeError, ValueError):
-        return 0
 
 
 def select_tileset_source_columns(data: JsonObject, sprite_width: int) -> int | None:

@@ -5,7 +5,6 @@ import os
 import posixpath
 import shutil
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
 from typing import Literal, NotRequired, TypedDict, cast
 
 from PIL import Image
@@ -22,12 +21,12 @@ from src.conversion.generated_paths import (
     generated_nested_resource_path,
 )
 from src.conversion.json_values import JsonObject
+from src.conversion.manifest_resources import DeclaredResource, has_malformed_yyp
 from src.conversion.project_manifest import load_gamemaker_project_manifest
 from src.conversion.project_source_paths import (
     ProjectSourcePathError,
     ResolvedProjectSourcePath,
     is_safe_project_source_component,
-    validate_project_resource_source_path,
 )
 from src.conversion.resource_reference_metadata import (
     capture_tileset_resource_declaration,
@@ -95,14 +94,6 @@ class TilesetFailure(TypedDict):
 TilesetResult = TilesetSuccess | TilesetFailure
 
 
-@dataclass(frozen=True)
-class _DeclaredTilesetResource:
-    name: str
-    source_path: str | None
-    owner_source_path: str
-    manifest_field: str
-
-
 class TileSetConverter(BaseConverter):
     def __init__(self, gm_project_path: StrPath, godot_project_path: StrPath, log_callback: LogCallback = print,
                  progress_callback: ProgressCallback | None = None, conversion_running: ConversionRunning | None = None,
@@ -116,7 +107,7 @@ class TileSetConverter(BaseConverter):
         self.godot_tilesets_path = os.path.join(self.godot_project_path, 'tilesets')
         self._tileset_output_paths: dict[str, str] = {}
         self._tileset_source_paths: dict[str, str] = {}
-        self._yyp_declared_tilesets: dict[str, _DeclaredTilesetResource] = {}
+        self._yyp_declared_tilesets: dict[str, DeclaredResource] = {}
 
     def _get_valid_tileset_names(self) -> dict[str, str] | None:
         """Parse the .yyp project file and return a dict of tileset name -> subfolder.
@@ -132,10 +123,7 @@ class TileSetConverter(BaseConverter):
             resource_type="tileset",
             include_project_sources=True,
         )
-        if manifest.yyp_path is None or any(
-            diagnostic.code == "GM2GD-PROJECT-YYP-MALFORMED"
-            for diagnostic in manifest.diagnostics
-        ):
+        if manifest.yyp_path is None or has_malformed_yyp(manifest):
             return None
         yyp_source = self._resolve_discovered_project_source(
             manifest.yyp_path,
@@ -161,7 +149,7 @@ class TileSetConverter(BaseConverter):
             field = f"resources[{index}].id.path"
             self._yyp_declared_tilesets.setdefault(
                 name,
-                _DeclaredTilesetResource(
+                DeclaredResource(
                     name=name,
                     source_path=raw_path if isinstance(raw_path, str) else None,
                     owner_source_path=yyp_source.source_path,
@@ -182,6 +170,7 @@ class TileSetConverter(BaseConverter):
             if resolved_path is None or not self._source_has_resource_kind(
                 resolved_path,
                 "tilesets",
+                resource_type="tileset",
                 rejected_path=path,
                 owner_source_path=yyp_source.source_path,
                 resource=name,
@@ -195,58 +184,6 @@ class TileSetConverter(BaseConverter):
             valid_tilesets[name] = self._get_subfolder_from_yy(yy_path)
 
         return valid_tilesets
-
-    def _report_unavailable_declared_tileset(
-        self,
-        resource: _DeclaredTilesetResource,
-        *,
-        reason: str,
-    ) -> None:
-        message = (
-            "Warning: Skipping manifest-declared GameMaker tileset "
-            f"{resource.name!r} because {reason}."
-        )
-        if self.diagnostics is not None:
-            self.diagnostics.add(
-                "warning",
-                "GM2GD-TILESET-SOURCE-UNAVAILABLE",
-                message,
-                source_path=self._diagnostic_source_path(
-                    resource.owner_source_path
-                ),
-                resource=resource.name,
-                resource_type="tileset",
-                manifest_entry=resource.manifest_field,
-                workaround=(
-                    "Restore the declared GameMaker tileset .yy metadata inside "
-                    "the project root or remove the stale YYP declaration."
-                ),
-            )
-        self._safe_log(message)
-
-    def _source_has_resource_kind(
-        self,
-        resolved: ResolvedProjectSourcePath,
-        resource_kind: str,
-        *,
-        rejected_path: str,
-        owner_source_path: StrPath,
-        resource: str,
-        field: str,
-    ) -> bool:
-        try:
-            validate_project_resource_source_path(resolved, resource_kind)
-            return True
-        except ProjectSourcePathError as error:
-            self._report_source_path_rejection(
-                rejected_path,
-                error,
-                owner_source_path=owner_source_path,
-                resource=resource,
-                resource_type="tileset",
-                field=field,
-            )
-            return False
 
     def _resolve_tileset_yy_source(
         self,
@@ -286,6 +223,7 @@ class TileSetConverter(BaseConverter):
         if not self._source_has_resource_kind(
             resolved,
             "tilesets",
+            resource_type="tileset",
             rejected_path=rejected_path,
             owner_source_path=owner_source_path,
             resource=tileset_name,
@@ -401,6 +339,7 @@ class TileSetConverter(BaseConverter):
             if resolved is None or not self._source_has_resource_kind(
                 resolved,
                 "sprites",
+                resource_type="tileset",
                 rejected_path=raw_path,
                 owner_source_path=tileset_source_path,
                 resource=tileset_name,
@@ -436,6 +375,7 @@ class TileSetConverter(BaseConverter):
         if resolved is None or not self._source_has_resource_kind(
             resolved,
             "sprites",
+            resource_type="tileset",
             rejected_path=legacy_path,
             owner_source_path=tileset_source_path,
             resource=tileset_name,
@@ -497,6 +437,7 @@ class TileSetConverter(BaseConverter):
         if resolved_sprite is None or not self._source_has_resource_kind(
             resolved_sprite,
             "sprites",
+            resource_type="tileset",
             rejected_path=sprite_source_path,
             owner_source_path=tileset_source_path or resolved_sprite.source_path,
             resource=resource_name,
@@ -943,7 +884,7 @@ class TileSetConverter(BaseConverter):
             for name in sorted(unavailable_names):
                 resource = self._yyp_declared_tilesets.get(
                     name,
-                    _DeclaredTilesetResource(
+                    DeclaredResource(
                         name=name,
                         source_path=None,
                         owner_source_path=self.gm_project_path,
@@ -955,8 +896,8 @@ class TileSetConverter(BaseConverter):
                     if resource.source_path
                     else "its manifest source path was rejected or is unavailable"
                 )
-                self._report_unavailable_declared_tileset(
-                    resource,
+                self._report_unavailable_resource(
+                    "tileset", resource,
                     reason=reason,
                 )
                 self._resource_skipped(name)
@@ -967,15 +908,15 @@ class TileSetConverter(BaseConverter):
                 if resolved is None or not os.path.isfile(resolved.filesystem_path):
                     resource = self._yyp_declared_tilesets.get(
                         name,
-                        _DeclaredTilesetResource(
+                        DeclaredResource(
                             name=name,
                             source_path=source_path,
                             owner_source_path=self.gm_project_path,
                             manifest_field="resources[].id.path",
                         ),
                     )
-                    self._report_unavailable_declared_tileset(
-                        resource,
+                    self._report_unavailable_resource(
+                        "tileset", resource,
                         reason=(
                             "its metadata became unavailable before conversion"
                         ),
@@ -1030,6 +971,7 @@ class TileSetConverter(BaseConverter):
                     or not self._source_has_resource_kind(
                         resolved_yy,
                         "tilesets",
+                        resource_type="tileset",
                         rejected_path=yy_path,
                         owner_source_path=resolved_directory.source_path,
                         resource=entry,

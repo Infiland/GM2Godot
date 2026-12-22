@@ -10,7 +10,8 @@ from pathlib import Path
 
 from src.conversion.gml_runtime import write_gml_runtime
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
+    require_smoke_godot,
+    smoke_scene_text,
     write_fixture_text as _write_text,
 )
 
@@ -176,23 +177,12 @@ _SMOKE_SCRIPT = textwrap.dedent(
     """
 )
 
-_SMOKE_SCENE = textwrap.dedent(
-    """\
-    [gd_scene load_steps=2 format=3]
-
-    [ext_resource type="Script" path="res://smoke.gd" id="1"]
-
-    [node name="Smoke" type="Node"]
-    script = ExtResource("1")
-    """
-)
+_SMOKE_SCENE = smoke_scene_text("Node", script_id="1")
 
 
 class TestAudioGainFadesGodot(unittest.TestCase):
     def test_gain_fades_ranges_and_loops_follow_gamemaker(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         with tempfile.TemporaryDirectory() as tmpdir:
             project_dir = Path(tmpdir)

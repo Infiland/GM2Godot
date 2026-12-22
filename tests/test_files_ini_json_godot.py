@@ -13,8 +13,11 @@ from pathlib import Path
 from src.conversion.gml_runtime import write_gml_runtime
 from src.conversion.included_files import IncludedFilesConverter
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
+    checked_smoke_script,
+    require_godot_build,
+    require_smoke_godot,
     run_headless_scene,
+    smoke_scene_text,
     write_fixture_text as _write_text,
 )
 
@@ -23,24 +26,9 @@ class TestFilesIniJsonGodotSmoke(unittest.TestCase):
     def test_recovered_committed_included_generation_boots_without_mixing(
         self,
     ) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
-        version_result = subprocess.run(
-            [godot_binary, "--version"],
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=10,
-        )
-        self.assertEqual(version_result.returncode, 0, version_result.stdout)
-        if version_result.stdout.strip() != "4.7.2.stable.official.ed1daf0bf":
-            self.skipTest(
-                "Exact Godot 4.7.2 required; found "
-                + version_result.stdout.strip()
-            )
+        require_godot_build(self, godot_binary)
 
         interruption_script = textwrap.dedent(
             """\
@@ -136,16 +124,7 @@ class TestFilesIniJsonGodotSmoke(unittest.TestCase):
             \tget_tree().quit(0)
             """
         )
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node")
 
         with tempfile.TemporaryDirectory() as tmp:
             workspace = Path(tmp)
@@ -297,24 +276,9 @@ class TestFilesIniJsonGodotSmoke(unittest.TestCase):
     def test_included_files_fail_closed_while_transaction_journal_exists(
         self,
     ) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
-        version_result = subprocess.run(
-            [godot_binary, "--version"],
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=10,
-        )
-        self.assertEqual(version_result.returncode, 0, version_result.stdout)
-        if version_result.stdout.strip() != "4.7.2.stable.official.ed1daf0bf":
-            self.skipTest(
-                "Exact Godot 4.7.2 required; found "
-                + version_result.stdout.strip()
-            )
+        require_godot_build(self, godot_binary)
 
         smoke_script = textwrap.dedent(
             """\
@@ -350,16 +314,7 @@ class TestFilesIniJsonGodotSmoke(unittest.TestCase):
             \tget_tree().quit(0)
             """
         )
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node")
 
         for journal_kind in ("file", "directory"):
             with self.subTest(journal_kind=journal_kind):
@@ -448,24 +403,9 @@ class TestFilesIniJsonGodotSmoke(unittest.TestCase):
     def test_large_included_file_first_access_uses_startup_prewarm(
         self,
     ) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
-        version_result = subprocess.run(
-            [godot_binary, "--version"],
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=10,
-        )
-        self.assertEqual(version_result.returncode, 0, version_result.stdout)
-        if version_result.stdout.strip() != "4.7.2.stable.official.ed1daf0bf":
-            self.skipTest(
-                "Exact Godot 4.7.2 required; found "
-                + version_result.stdout.strip()
-            )
+        require_godot_build(self, godot_binary)
 
         payload_size = 64 * 1024 * 1024
         smoke_script = textwrap.dedent(
@@ -542,16 +482,7 @@ class TestFilesIniJsonGodotSmoke(unittest.TestCase):
             \tget_tree().quit(0)
             """
         )
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node")
 
         with tempfile.TemporaryDirectory() as tmp:
             workspace = Path(tmp)
@@ -628,38 +559,13 @@ class TestFilesIniJsonGodotSmoke(unittest.TestCase):
     def test_same_size_pretrust_mutation_rejects_complete_generation(
         self,
     ) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
-        version_result = subprocess.run(
-            [godot_binary, "--version"],
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=10,
-        )
-        self.assertEqual(version_result.returncode, 0, version_result.stdout)
-        if version_result.stdout.strip() != "4.7.2.stable.official.ed1daf0bf":
-            self.skipTest(
-                "Exact Godot 4.7.2 required; found "
-                + version_result.stdout.strip()
-            )
+        require_godot_build(self, godot_binary)
 
-        smoke_script = textwrap.dedent(
+        smoke_script = checked_smoke_script(
+            "Node",
             """\
-            extends Node
-
-            const GMRuntime = preload("res://gm2godot/gml_runtime.gd")
-
-            func _check(condition, message):
-            \tif not condition:
-            \t\tpush_error(str(message))
-            \t\tget_tree().quit(1)
-            \t\treturn false
-            \treturn true
-
             func _ready():
             \tvar status = GMRuntime.gml_included_file_integrity_status()
             \tif not _check(bool(status.get("registry_available", false)), "format-v2 registry was not parsed"):
@@ -692,16 +598,7 @@ class TestFilesIniJsonGodotSmoke(unittest.TestCase):
             \tget_tree().quit(0)
             """
         )
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node")
 
         with tempfile.TemporaryDirectory() as tmp:
             workspace = Path(tmp)
@@ -751,38 +648,13 @@ class TestFilesIniJsonGodotSmoke(unittest.TestCase):
         )
 
     def test_untrusted_registry_does_not_expose_loose_payload(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
-        version_result = subprocess.run(
-            [godot_binary, "--version"],
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=10,
-        )
-        self.assertEqual(version_result.returncode, 0, version_result.stdout)
-        if version_result.stdout.strip() != "4.7.2.stable.official.ed1daf0bf":
-            self.skipTest(
-                "Exact Godot 4.7.2 required; found "
-                + version_result.stdout.strip()
-            )
+        require_godot_build(self, godot_binary)
 
-        smoke_script = textwrap.dedent(
+        smoke_script = checked_smoke_script(
+            "Node",
             """\
-            extends Node
-
-            const GMRuntime = preload("res://gm2godot/gml_runtime.gd")
-
-            func _check(condition, message):
-            \tif not condition:
-            \t\tpush_error(str(message))
-            \t\tget_tree().quit(1)
-            \t\treturn false
-            \treturn true
-
             func _ready():
             \tvar status = GMRuntime.gml_included_file_integrity_status()
             \tif not _check(not bool(status.get("registry_available", true)), "missing or receiptless registry was treated as available"):
@@ -804,16 +676,7 @@ class TestFilesIniJsonGodotSmoke(unittest.TestCase):
             \tget_tree().quit(0)
             """
         )
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node")
 
         for registry_kind in ("missing", "receiptless"):
             with self.subTest(registry_kind=registry_kind):
@@ -865,38 +728,13 @@ class TestFilesIniJsonGodotSmoke(unittest.TestCase):
                 )
 
     def test_files_ini_json_and_path_mapping(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
-        version_result = subprocess.run(
-            [godot_binary, "--version"],
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=10,
-        )
-        self.assertEqual(version_result.returncode, 0, version_result.stdout)
-        if version_result.stdout.strip() != "4.7.2.stable.official.ed1daf0bf":
-            self.skipTest(
-                "Exact Godot 4.7.2 required; found "
-                + version_result.stdout.strip()
-            )
+        require_godot_build(self, godot_binary)
 
-        smoke_script = textwrap.dedent(
+        smoke_script = checked_smoke_script(
+            "Node2D",
             """\
-            extends Node2D
-
-            const GMRuntime = preload("res://gm2godot/gml_runtime.gd")
-
-            func _check(condition, message):
-            \tif not condition:
-            \t\tpush_error(str(message))
-            \t\tget_tree().quit(1)
-            \t\treturn false
-            \treturn true
-
             func _ready():
             \tcall_deferred("_run")
 
@@ -1122,16 +960,7 @@ class TestFilesIniJsonGodotSmoke(unittest.TestCase):
             """
         )
 
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node2D"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node2D")
 
         with tempfile.TemporaryDirectory() as tmp:
             workspace = Path(tmp)

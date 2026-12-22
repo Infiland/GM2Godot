@@ -1,10 +1,16 @@
 from __future__ import annotations
 
-import json
-import math
 from collections.abc import Sized
 
-from src.conversion.json_values import JsonObject, JsonValue
+from src.conversion.asset_descriptors import (
+    boolean as _boolean,
+    integer as _integer,
+    number as _number,
+    reference_name as _reference_name,
+    render_descriptor,
+    string as _string,
+)
+from src.conversion.json_values import JsonObject, JsonValue, json_objects
 from src.conversion.particle_metadata import (
     ParticleEmitterDescriptor,
     ParticleRegionDescriptor,
@@ -44,8 +50,8 @@ UNSUPPORTED_PARTICLE_MODIFIERS = (
 def normalize_particle_system_asset(raw_data: JsonObject) -> JsonObject:
     """Return one deterministic runtime descriptor for a GameMaker asset."""
 
-    raw_emitters = _dict_list(raw_data.get("emitters"))
-    raw_types = _dict_list(
+    raw_emitters = json_objects(raw_data.get("emitters"))
+    raw_types = json_objects(
         raw_data.get("particleTypes")
         if isinstance(raw_data.get("particleTypes"), list)
         else raw_data.get("types")
@@ -104,21 +110,7 @@ def render_particle_system_resource(
 ) -> str:
     """Render a loadable Godot Resource carrying the stable descriptor."""
 
-    descriptor_literal = json.dumps(
-        descriptor,
-        allow_nan=False,
-        indent=2,
-        sort_keys=True,
-    )
-    return (
-        "[gd_resource type=\"Resource\" format=3]\n\n"
-        "[resource]\n"
-        f"resource_name = {json.dumps(name)}\n"
-        "metadata/gamemaker_resource_type = \"GMParticleSystem\"\n"
-        f"metadata/gamemaker_source_path = {json.dumps(source_path)}\n"
-        "metadata/gamemaker_particle_descriptor = "
-        f"{descriptor_literal}\n"
-    )
+    return render_descriptor(name, source_path, descriptor, "GMParticleSystem")
 
 
 def _normalize_particle_type(
@@ -451,25 +443,6 @@ def _emitter_mode(value: JsonValue) -> str:
     return "burst" if _integer(value, 0) == 1 else "stream"
 
 
-def _reference_name(value: JsonValue) -> str:
-    if isinstance(value, str):
-        return value
-    if not isinstance(value, dict):
-        return ""
-    name = value.get("name")
-    return name if isinstance(name, str) else ""
-
-
-def _dict_list(value: JsonValue) -> list[JsonObject]:
-    if not isinstance(value, list):
-        return []
-    return [
-        item
-        for item in value
-        if isinstance(item, dict)
-    ]
-
-
 def _number_alias(
     data: JsonObject,
     keys: tuple[str, ...],
@@ -501,43 +474,6 @@ def _boolean_alias(
         if key in data:
             return _boolean(data.get(key), default)
     return default
-
-
-def _number(value: JsonValue, default: float) -> float:
-    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
-        return default
-    try:
-        number = float(value)
-    except ValueError:
-        return default
-    return number if math.isfinite(number) else default
-
-
-def _integer(value: JsonValue, default: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
-        return default
-    try:
-        return int(value)
-    except (OverflowError, ValueError):
-        return default
-
-
-def _boolean(value: JsonValue, default: bool) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        return value != 0
-    if isinstance(value, str):
-        normalized = value.strip().casefold()
-        if normalized in {"true", "1", "yes"}:
-            return True
-        if normalized in {"false", "0", "no"}:
-            return False
-    return default
-
-
-def _string(value: JsonValue, default: str) -> str:
-    return value if isinstance(value, str) and value else default
 
 
 def _packed_colour(value: JsonValue) -> int:

@@ -41,6 +41,7 @@ from src.conversion.json_values import JsonObject, JsonValue, validate_json_valu
 from src.conversion.path_registry import PATH_REGISTRY_RELATIVE_PATH
 from src.conversion.project_source_paths import ResolvedProjectSourcePath
 from src.conversion.type_defs import StrPath
+from tests.converter_test_support import ProjectDirectoryCase, assert_resource_counts, diagnostics_for
 
 AUTHORED_SEQUENCE_FIXTURE = os.path.join(
     PROJECT_ROOT,
@@ -131,16 +132,7 @@ class _EnabledSetting:
         return True
 
 
-class TestAssetRegistryConverter(unittest.TestCase):
-    def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
+class TestAssetRegistryConverter(ProjectDirectoryCase):
     def _write_resource(
         self,
         kind: str,
@@ -172,13 +164,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
         )
 
     def _emit_included_files(self) -> None:
-        IncludedFilesConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda _message: None,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-        ).convert_included_files()
+        self.make_converter(IncludedFilesConverter, log_callback=lambda _message: None).convert_included_files()
 
     def _write_included_source(self, relative_path: str, payload: bytes) -> None:
         source_path = os.path.join(
@@ -268,14 +254,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             "res://fonts/placeholder.ttf",
         )
 
-        FontConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda _message: None,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-        ).convert_all()
+        self.make_converter(FontConverter, log_callback=lambda _message: None, max_workers=1).convert_all()
 
         for font_name, (_reference, payload) in references.items():
             output_path = os.path.join(
@@ -600,11 +579,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             "metadata/gamemaker_particle_descriptor",
             descriptor,
         )
-        modifier_diagnostics = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-PARTICLE-MODIFIER-UNSUPPORTED"
-        ]
+        modifier_diagnostics = diagnostics_for(diagnostics, "GM2GD-PARTICLE-MODIFIER-UNSUPPORTED")
         self.assertEqual(
             {diagnostic.manifest_entry for diagnostic in modifier_diagnostics},
             {"attractors", "destroyers", "deflectors", "changers"},
@@ -673,16 +648,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             resource,
         )
         self.assertIn("metadata/gamemaker_sequence_descriptor", resource)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=2,
-                completed=2,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=2)
         self.assertFalse(
             [
                 diagnostic
@@ -762,16 +728,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         assert entry.metadata is not None
         self.assertFalse(entry.metadata["complete"])
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, skipped=1)
         sequence_diagnostics = [
             diagnostic
             for diagnostic in diagnostics.diagnostics()
@@ -831,21 +788,8 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                skipped=1,
-            ),
-        )
-        unsupported = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-TIMELINE-ACTION-UNSUPPORTED"
-        ]
+        assert_resource_counts(self, converter, requested=1, executed=1, skipped=1)
+        unsupported = diagnostics_for(diagnostics, "GM2GD-TIMELINE-ACTION-UNSUPPORTED")
         self.assertEqual(len(unsupported), 1)
         self.assertEqual(unsupported[0].issue_number, 707)
         self.assertEqual(unsupported[0].resource, "tl_partial")
@@ -956,16 +900,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=2,
-                completed=2,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=2)
         for name, value in timeline_values.items():
             output_path = os.path.join(
                 self.godot_dir,
@@ -1067,16 +1002,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=4,
-                executed=4,
-                completed=4,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=4, executed=4, completed=4)
         for name, expected_x in (("path-one", 11), ("path_one", 22)):
             output_path = os.path.join(
                 self.godot_dir,
@@ -1172,16 +1098,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=2,
-                completed=2,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=2)
         with open(
             os.path.join(
                 self.godot_dir,
@@ -1316,12 +1233,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, completed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
         report_path = os.path.join(
             self.godot_dir,
             EXTENSION_COMPATIBILITY_REPORT_RELATIVE_PATH,
@@ -1374,12 +1286,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=2, executed=2, completed=2),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=2)
         with open(
             os.path.join(
                 self.godot_dir,
@@ -1485,11 +1392,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
         raw_moments = entry.metadata["moments"]
         assert isinstance(raw_moments, list)
         typed_moments = _json_objects(raw_moments)
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
 
         self.assertEqual(len(typed_moments), len(expected_cases))
         for moment, (frame, field, case_name) in zip(
@@ -1554,16 +1457,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, skipped=1)
         timeline_script_path = os.path.join(
             self.godot_dir,
             "gm2godot",
@@ -1577,11 +1471,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             '"script_path": "res://gm2godot/timelines/tl_blocked_3.gd"',
             registry_script,
         )
-        transpile_failures = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-GML-TRANSPILE"
-        ]
+        transpile_failures = diagnostics_for(diagnostics, "GM2GD-GML-TRANSPILE")
         self.assertEqual(len(transpile_failures), 1)
         self.assertEqual(transpile_failures[0].source_path, source_path)
         self.assertEqual(transpile_failures[0].line, 1)
@@ -1671,17 +1561,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=2,
-                completed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=1, skipped=1)
         safe_script_path = os.path.join(
             self.godot_dir,
             "gm2godot",
@@ -1748,11 +1628,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             )._timeline_discovered_source_actions(resource)
 
         self.assertEqual(actions, [])
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, resource.source_path)
         self.assertEqual(rejected[0].resource, resource.name)
@@ -1786,11 +1662,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         assert entry.metadata is not None
         self.assertEqual(entry.metadata["moments"], [])
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, "timelines/tl_paths/tl_paths.yy")
         self.assertEqual(rejected[0].manifest_entry, "discovered timeline moment source")
@@ -1889,11 +1761,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
         diagnostics = DiagnosticCollector()
 
         entries = self._converter(diagnostics=diagnostics).build_entries()
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
 
         self.assertEqual([entry.name for entry in entries], ["s_player"])
         self.assertEqual(
@@ -2003,11 +1871,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             and os.path.realpath(call.args[0]) == os.path.realpath(yyp_path)
         ]
         self.assertEqual(len(yyp_reads), 1, yyp_reads)
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), len(malformed_entries), rejected)
         self.assertEqual(
             {diagnostic.resource for diagnostic in rejected},
@@ -2078,11 +1942,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         self.assertEqual([entry.name for entry in entries], ["scr_safe"])
         self.assertNotIn(os.path.realpath(wrong_family_path), read_paths)
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1, rejected)
         self.assertEqual(rejected[0].source_path, "AssetRegistryTest.yyp")
         self.assertEqual(rejected[0].resource, "o_cross_family")
@@ -2221,11 +2081,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
         names = {entry.name for entry in entries}
         self.assertIn("from_valid_fallback", names)
         self.assertNotIn("from_external_fallback", names)
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 2)
         self.assertTrue(
             all(
@@ -2291,11 +2147,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         self.assertEqual(selected, safe_fallback)
         self.assertNotEqual(selected, alias_target)
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1, rejected)
         self.assertEqual(rejected[0].source_path, owner_source_path)
         self.assertEqual(rejected[0].resource, "nested/../safe")
@@ -2346,11 +2198,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             entries = self._converter(diagnostics=diagnostics).build_entries()
 
         self.assertEqual(entries, ())
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, "AssetRegistryTest.yyp")
         self.assertEqual(rejected[0].resource, "s_external")
@@ -2440,13 +2288,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             registry_converter._stable_godot_paths(reversed(resources)),
         )
 
-        included_converter = IncludedFilesConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda _message: None,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-        )
+        included_converter = self.make_converter(IncludedFilesConverter, log_callback=lambda _message: None)
         included_converter.convert_included_files()
 
         for name, payload in payloads.items():
@@ -2465,24 +2307,10 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, skipped=1)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             self.assertNotIn('"name": "payload.bin"', registry_file.read())
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code
-            == "GM2GD-ASSET-REGISTRY-OUTPUT-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-ASSET-REGISTRY-OUTPUT-UNAVAILABLE")
         self.assertEqual(len(unavailable), 1, unavailable)
         self.assertEqual(unavailable[0].source_path, "datafiles/payload.bin")
         self.assertEqual(unavailable[0].resource, "payload.bin")
@@ -2500,24 +2328,10 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, skipped=1)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             self.assertNotIn('"name": "payload.bin"', registry_file.read())
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code
-            == "GM2GD-ASSET-REGISTRY-OUTPUT-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-ASSET-REGISTRY-OUTPUT-UNAVAILABLE")
         self.assertEqual(len(unavailable), 1, unavailable)
 
     def test_convert_all_filters_colliders_after_full_path_planning(self) -> None:
@@ -2542,17 +2356,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=2,
-                completed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=1, skipped=1)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             registry = registry_file.read()
         self.assertIn('"name": "Read Me.txt"', registry)
@@ -2561,12 +2365,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             registry,
         )
         self.assertNotIn('"name": "read_me.txt"', registry)
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code
-            == "GM2GD-ASSET-REGISTRY-OUTPUT-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-ASSET-REGISTRY-OUTPUT-UNAVAILABLE")
         self.assertEqual(
             [diagnostic.resource for diagnostic in unavailable],
             ["read_me.txt"],
@@ -2583,26 +2382,12 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=2,
-                skipped=2,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, skipped=2)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             registry = registry_file.read()
         self.assertNotIn('"name": "Read Me.txt"', registry)
         self.assertNotIn('"name": "read_me.txt"', registry)
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code
-            == "GM2GD-ASSET-REGISTRY-OUTPUT-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-ASSET-REGISTRY-OUTPUT-UNAVAILABLE")
         self.assertEqual(
             {diagnostic.resource for diagnostic in unavailable},
             {"Read Me.txt", "read_me.txt"},
@@ -2632,17 +2417,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=1,
-                completed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=1, completed=1, skipped=1)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             registry = registry_file.read()
         self.assertIn('"name": "Read Me.txt"', registry)
@@ -2676,26 +2451,12 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=1,
-                skipped=2,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=1, skipped=2)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             registry = registry_file.read()
         self.assertNotIn('"name": "Read Me.txt"', registry)
         self.assertNotIn('"name": "read_me.txt"', registry)
-        unavailable_outputs = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code
-            == "GM2GD-ASSET-REGISTRY-OUTPUT-UNAVAILABLE"
-        ]
+        unavailable_outputs = diagnostics_for(diagnostics, "GM2GD-ASSET-REGISTRY-OUTPUT-UNAVAILABLE")
         self.assertEqual(
             [diagnostic.resource for diagnostic in unavailable_outputs],
             ["Read Me.txt"],
@@ -2726,17 +2487,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=3,
-                executed=2,
-                completed=2,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=3, executed=2, completed=2, skipped=1)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             registry = registry_file.read()
         self.assertIn('"name": "read_me.txt"', registry)
@@ -2768,17 +2519,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=1,
-                completed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=1, completed=1, skipped=1)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             registry = registry_file.read()
         self.assertIn('"name": "foo_bar"', registry)
@@ -2812,17 +2553,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=1,
-                completed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=1, completed=1, skipped=1)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             registry = registry_file.read()
         self.assertIn('"name": "Read Me.txt"', registry)
@@ -2845,16 +2576,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                completed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             self.assertIn('"name": "payload.bin"', registry_file.read())
         self.assertFalse(
@@ -3541,24 +3263,10 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, skipped=1)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             self.assertNotIn('"name": "payload.bin"', registry_file.read())
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code
-            == "GM2GD-ASSET-REGISTRY-OUTPUT-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-ASSET-REGISTRY-OUTPUT-UNAVAILABLE")
         self.assertEqual(len(unavailable), 1, unavailable)
 
     def test_output_delete_at_registry_publish_boundary_leaves_no_registry(
@@ -3607,16 +3315,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         self.assertEqual(validation_phases, [False])
         self.assertFalse(os.path.exists(registry_path))
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                failed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
 
     def test_source_same_size_change_before_registry_publish_fails_closed(
         self,
@@ -3753,16 +3452,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         self.assertEqual(validation_phases, [False, True])
         self.assertFalse(os.path.exists(registry_path))
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                failed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
 
     @unittest.skipUnless(os.name == "nt", "requires native Windows semantics")
     def test_native_windows_late_output_failure_restores_readonly_registry(
@@ -3863,11 +3553,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             entries = self._converter(diagnostics=diagnostics).build_entries()
 
         self.assertEqual([entry.name for entry in entries], ["s_local"])
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertIsNone(rejected[0].source_path)
         self.assertEqual(rejected[0].resource_type, "project")
@@ -3922,11 +3608,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             entries = self._converter(diagnostics=diagnostics).build_entries()
 
         self.assertEqual([entry.name for entry in entries], ["s_local"])
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(
             {
                 (
@@ -4027,11 +3709,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
         )
         self.assertIn(os.path.realpath(same_family_target), read_paths)
         self.assertNotIn(os.path.realpath(cross_family_target), read_paths)
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1, rejected)
         self.assertEqual(rejected[0].source_path, "sprites/s_cross")
         self.assertEqual(rejected[0].resource, "s_cross")
@@ -4070,11 +3748,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             entries = self._converter(diagnostics=diagnostics).build_entries()
 
         self.assertEqual([entry.name for entry in entries], ["o_local"])
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertIsNone(rejected[0].source_path)
         self.assertEqual(rejected[0].resource_type, "sprite")
@@ -4116,11 +3790,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             entries[0].godot_path,
             "res://included_files/config/game.json",
         )
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 2)
         self.assertTrue(
             all(
@@ -4197,11 +3867,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
         )
         self.assertNotIn("shared", by_name["snd_safe"].godot_path)
         self.assertEqual(by_name["snd_unsafe"].godot_path, "")
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, unsafe_yy_source)
         self.assertEqual(rejected[0].resource, "snd_unsafe")
@@ -4247,16 +3913,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             registry_path,
             os.path.join(self.godot_dir, ASSET_REGISTRY_RELATIVE_PATH),
         )
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                completed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
 
     def test_non_object_path_metadata_retains_unavailable_diagnostic(self) -> None:
         for root in ('[]', '"path"', 'true', '42', 'null'):
@@ -4271,11 +3928,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
                 converter.convert_all()
 
                 self.assertFalse(any(entry.kind == "paths" for entry in converter.build_entries()))
-                unavailable = [
-                    diagnostic
-                    for diagnostic in diagnostics.diagnostics()
-                    if diagnostic.code == "GM2GD-ASSET-REGISTRY-SOURCE-UNAVAILABLE"
-                ]
+                unavailable = diagnostics_for(diagnostics, "GM2GD-ASSET-REGISTRY-SOURCE-UNAVAILABLE")
                 self.assertEqual(len(unavailable), 1, unavailable)
                 self.assertEqual(unavailable[0].resource, "path_bad")
                 self.assertEqual(unavailable[0].resource_type, "path")
@@ -4325,10 +3978,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
         self.assertIn('"speed": 55.0', path_registry)
         self.assertIn(f'"id": {entry.id}', path_registry)
         self.assertTrue(os.path.isfile(registry_path))
-        self.assertEqual(
-            converter.conversion_step_result(finalize_unfinished_as=None).resources,
-            ConversionCounts(requested=1, executed=1, completed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
 
     def test_late_nonobject_path_failure_preserves_registry_publication_and_counts(self) -> None:
         _write_yyp(self.gm_dir, [("paths", "path_changes")])
@@ -4360,10 +4010,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
         for relative_path, content in previous.items():
             with open(os.path.join(self.godot_dir, relative_path), encoding="utf-8") as previous_file:
                 self.assertEqual(previous_file.read(), content)
-        self.assertEqual(
-            converter.conversion_step_result(finalize_unfinished_as=None).resources,
-            ConversionCounts(requested=1, executed=1, failed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
         self.assertFalse(any(
             diagnostic.code == "GM2GD-ASSET-REGISTRY-SOURCE-UNAVAILABLE"
             for diagnostic in diagnostics.diagnostics()
@@ -4396,10 +4043,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
                 with open(os.path.join(self.godot_dir, PATH_REGISTRY_RELATIVE_PATH), encoding="utf-8") as path_file:
                     self.assertEqual(path_file.read(), "extends RefCounted\n\nstatic func entries():\n\treturn []\n")
                 self.assertFalse(os.path.exists(os.path.join(self.godot_dir, "paths", "path_changes", "path_changes.tscn")))
-                self.assertEqual(
-                    converter.conversion_step_result(finalize_unfinished_as=None).resources,
-                    ConversionCounts(requested=1, executed=1, completed=1),
-                )
+                assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
 
     def test_missing_only_manifest_asset_makes_converter_outcome_partial(
         self,
@@ -4473,28 +4117,13 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=1,
-                completed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=1, completed=1, skipped=1)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             registry = registry_file.read()
         self.assertIn('"name": "s_safe"', registry)
         self.assertNotIn('"name": "s_missing"', registry)
         self.assertNotIn('"name": "s_orphan"', registry)
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code
-            == "GM2GD-ASSET-REGISTRY-SOURCE-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-ASSET-REGISTRY-SOURCE-UNAVAILABLE")
         self.assertEqual(len(unavailable), 1, unavailable)
         self.assertEqual(unavailable[0].resource, "s_missing")
 
@@ -4517,12 +4146,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=3, skipped=3),
-        )
+        assert_resource_counts(self, converter, requested=3, skipped=3)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             registry = registry_file.read()
         self.assertNotIn("path_malformed", registry)
@@ -4555,12 +4179,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             extension_report = json.load(extension_report_file)
         self.assertEqual(extension_report["extensions"], [])
 
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code
-            == "GM2GD-ASSET-REGISTRY-SOURCE-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-ASSET-REGISTRY-SOURCE-UNAVAILABLE")
         self.assertEqual(
             {
                 (diagnostic.resource, diagnostic.resource_type)
@@ -4589,16 +4208,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=3,
-                executed=3,
-                completed=3,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=3, executed=3, completed=3)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             registry = registry_file.read()
         self.assertIn('"name": "path_empty"', registry)
@@ -4668,18 +4278,8 @@ class TestAssetRegistryConverter(unittest.TestCase):
         ):
             converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, skipped=1),
-        )
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code
-            == "GM2GD-ASSET-REGISTRY-SOURCE-UNAVAILABLE"
-        ]
+        assert_resource_counts(self, converter, requested=1, skipped=1)
+        unavailable = diagnostics_for(diagnostics, "GM2GD-ASSET-REGISTRY-SOURCE-UNAVAILABLE")
         self.assertEqual(len(unavailable), 1, unavailable)
         self.assertEqual(unavailable[0].resource, "path_disappears")
 
@@ -4732,18 +4332,8 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=2, skipped=2),
-        )
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code
-            == "GM2GD-ASSET-REGISTRY-SOURCE-UNAVAILABLE"
-        ]
+        assert_resource_counts(self, converter, requested=2, skipped=2)
+        unavailable = diagnostics_for(diagnostics, "GM2GD-ASSET-REGISTRY-SOURCE-UNAVAILABLE")
         self.assertEqual(
             {diagnostic.resource for diagnostic in unavailable},
             {"s_rejected", "scr_cross_family"},
@@ -4754,11 +4344,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
                 for diagnostic in unavailable
             )
         )
-        source_rejections = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        source_rejections = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(
             {diagnostic.resource for diagnostic in source_rejections},
             {"s_rejected", "scr_cross_family"},
@@ -4773,12 +4359,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, skipped=1),
-        )
+        assert_resource_counts(self, converter, requested=1, skipped=1)
 
     def test_valid_manifest_included_files_are_strictly_accounted(self) -> None:
         _write_json(
@@ -4823,28 +4404,13 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=3,
-                executed=2,
-                completed=2,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=3, executed=2, completed=2, skipped=1)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             registry = registry_file.read()
         self.assertIn('"name": "config/safe.json"', registry)
         self.assertNotIn('"name": "config/missing.json"', registry)
         self.assertIn('"name": "orphan.json"', registry)
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code
-            == "GM2GD-ASSET-REGISTRY-SOURCE-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-ASSET-REGISTRY-SOURCE-UNAVAILABLE")
         self.assertEqual(len(unavailable), 1, unavailable)
         self.assertEqual(unavailable[0].resource, "config/missing.json")
         self.assertEqual(unavailable[0].resource_type, "included_file")
@@ -4876,16 +4442,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                completed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             registry = registry_file.read()
         self.assertIn('"name": "config/safe.json"', registry)
@@ -4927,12 +4484,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, completed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             registry = registry_file.read()
         self.assertIn('"name": "config/safe.json"', registry)
@@ -4965,16 +4517,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
 
         registry_path = converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                completed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
         with open(registry_path, "r", encoding="utf-8") as registry_file:
             self.assertIn('"name": "s_fallback"', registry_file.read())
 
@@ -5009,16 +4552,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
             ASSET_REGISTRY_RELATIVE_PATH,
         )
         self.assertFalse(os.path.exists(registry_path))
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=2,
-                failed=2,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, failed=2)
 
     def test_later_output_exception_preserves_previous_registry(self) -> None:
         _write_yyp(self.gm_dir, [("sprites", "s_player")])
@@ -5066,16 +4600,7 @@ class TestAssetRegistryConverter(unittest.TestCase):
                 stat.S_IMODE(current_stat.st_mode),
                 previous_mode,
             )
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                failed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
 
     def _auxiliary_output_path(self, output_kind: str) -> str:
         if output_kind == "group_report":

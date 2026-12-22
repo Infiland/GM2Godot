@@ -5,7 +5,6 @@ import json
 import os
 import stat
 import tempfile
-import threading
 import unittest
 from collections import Counter
 from dataclasses import dataclass
@@ -13,7 +12,6 @@ from pathlib import Path
 from typing import Any, ClassVar, cast
 
 from src.conversion.conversion_outcome import ConversionOutcome
-from src.conversion.converter import CONVERSION_CATEGORIES, Converter
 from src.conversion.diagnostics import DIAGNOSTIC_REPORT_JSON_RELATIVE_PATH
 from src.conversion.godot_validation import (
     GodotValidationReport,
@@ -21,7 +19,7 @@ from src.conversion.godot_validation import (
     validate_generated_godot_project,
     write_godot_validation_report,
 )
-from src.gui.setting_value import SettingValue
+from tests.gamemaker_project_support import convert_all_categories
 
 REQUIRE_FIXTURES_ENV = "GM2GODOT_REQUIRE_LTS_FIXTURES"
 OUTPUT_ROOT_ENV = "LTS_FIXTURE_OUTPUT_ROOT"
@@ -216,36 +214,7 @@ def _convert_fixture(
         encoding="utf-8",
     )
 
-    all_keys = (
-        CONVERSION_CATEGORIES["assets"]
-        + CONVERSION_CATEGORIES["project"]
-        + CONVERSION_CATEGORIES["wip"]
-    )
-    settings = {key: SettingValue(True) for key in all_keys}
-    logs: list[str] = []
-    conversion_running = threading.Event()
-    conversion_running.set()
-
-    def log_message(message: object) -> None:
-        logs.append(str(message))
-
-    def ignore_progress(_value: object) -> None:
-        return None
-
-    def ignore_status(_message: object) -> None:
-        return None
-
-    converter = cast(Any, Converter)(
-        log_callback=log_message,
-        progress_callback=ignore_progress,
-        status_callback=ignore_status,
-        conversion_running=conversion_running,
-        compact_logging=True,
-    )
-    outcome = cast(
-        ConversionOutcome,
-        converter.convert(str(source_path), "windows", str(godot_path), settings),
-    )
+    outcome, logs, _ = convert_all_categories(str(source_path), str(godot_path))
     if (
         outcome.state != spec.expected_outcome_state
         or outcome.resources.skipped != spec.expected_skipped_resources

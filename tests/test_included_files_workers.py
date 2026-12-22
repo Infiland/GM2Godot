@@ -14,7 +14,6 @@ if (PROJECT_ROOT := os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     sys.path.insert(0, PROJECT_ROOT)
 
 from src.conversion import included_files as included_files_module
-from src.conversion.conversion_outcome import ConversionCounts
 from src.conversion.diagnostics import DiagnosticCollector
 from src.conversion.included_file_registry import INCLUDED_FILE_REGISTRY_RELATIVE_PATH
 from src.conversion.included_files import IncludedFilesConverter
@@ -23,6 +22,7 @@ from src.conversion.included_files_parts import (
     worker_pool as _included_worker_pool,
 )
 from tests import included_files_support as _included_support
+from tests.converter_test_support import assert_resource_counts
 
 _included_files_transaction_debris = _included_support.included_files_transaction_debris
 
@@ -157,12 +157,7 @@ class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedR
         self.assertEqual(started[0], "00.txt")
         self.assertLessEqual(len(started), 2)
         self.assertEqual(self._pair_snapshot(), previous_pair)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=20, executed=20, failed=20),
-        )
+        assert_resource_counts(self, converter, requested=20, executed=20, failed=20)
         self._assert_no_transaction_debris()
 
     def test_unchanged_receipts_stop_admission_after_worker_failure(self) -> None:
@@ -241,12 +236,7 @@ class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedR
         self.assertGreaterEqual(len(started), 1)
         self.assertLessEqual(len(started), 4)
         self.assertEqual(self._pair_snapshot(), previous_pair)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=20, executed=0, skipped=20),
-        )
+        assert_resource_counts(self, converter, requested=20, executed=0, skipped=20)
         self.assertTrue(converter.conversion_step_result().cancelled)
         self._assert_no_transaction_debris()
 
@@ -345,12 +335,7 @@ class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedR
                 converter.convert_all()
 
         self.assertEqual(self._pair_snapshot(), previous_pair)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=2, executed=2, failed=2),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, failed=2)
         self._assert_no_transaction_debris()
 
     def test_cancellation_after_workers_stage_preserves_previous_pair(self) -> None:
@@ -388,12 +373,7 @@ class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedR
             converter.convert_all()
 
         self.assertEqual(self._pair_snapshot(), previous_pair)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=2, executed=2, skipped=2),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, skipped=2)
         self.assertTrue(converter.conversion_step_result().cancelled)
         self._assert_no_transaction_debris()
 

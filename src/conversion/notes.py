@@ -6,22 +6,13 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 
 from src.conversion.base_converter import BaseConverter
-from src.conversion.diagnostics import DiagnosticCollector
+from src.conversion.manifest_resources import grouped_declarations, has_malformed_yyp
 from src.conversion.project_manifest import (
     GameMakerProjectManifest,
-    ProjectManifestDiagnostic,
     load_gamemaker_project_manifest,
 )
 from src.conversion.project_source_paths import (
-    ProjectSourcePathError,
     ResolvedProjectSourcePath,
-    validate_project_resource_source_path,
-)
-from src.conversion.type_defs import (
-    ConversionRunning,
-    LogCallback,
-    ProgressCallback,
-    StrPath,
 )
 from src.localization import get_localized
 
@@ -43,14 +34,6 @@ class _NoteCopyResult:
 
 
 @dataclass(frozen=True)
-class _DeclaredNoteResource:
-    name: str
-    source_path: str | None
-    owner_source_path: str | None
-    manifest_field: str | None
-
-
-@dataclass(frozen=True)
 class _NoteConversionPlan:
     requested_keys: tuple[str, ...]
     available_assets: tuple[_NoteAsset, ...]
@@ -58,15 +41,6 @@ class _NoteConversionPlan:
 
 
 class NoteConverter(BaseConverter):
-    def __init__(self, gm_project_path: StrPath, godot_project_path: StrPath, log_callback: LogCallback = print,
-                 progress_callback: ProgressCallback | None = None, conversion_running: ConversionRunning | None = None,
-                 update_log_callback: LogCallback | None = None, compact_logging: bool = False,
-                 max_workers: int | None = None,
-                 diagnostics: DiagnosticCollector | None = None) -> None:
-        super().__init__(gm_project_path, godot_project_path, log_callback, progress_callback, conversion_running,
-                         update_log_callback, compact_logging, max_workers=max_workers,
-                         diagnostics=diagnostics)
-
     def _process_note(
         self,
         src_file: str,
@@ -113,30 +87,8 @@ class NoteConverter(BaseConverter):
         notes_root: ResolvedProjectSourcePath,
     ) -> list[_NoteAsset]:
         note_assets: list[_NoteAsset] = []
-        pending_directories = [notes_root]
-        visited_directories: set[str] = set()
         seen_note_files: set[str] = set()
-
-        while pending_directories:
-            directory = pending_directories.pop()
-            resolved_directory = self._resolve_discovered_project_source(
-                directory.filesystem_path,
-                owner_source_path=directory.source_path,
-                resource_type="note",
-                field="discovered note directory",
-            )
-            if resolved_directory is None or not os.path.isdir(
-                resolved_directory.filesystem_path
-            ):
-                continue
-
-            canonical_directory = os.path.normcase(
-                os.path.realpath(resolved_directory.filesystem_path)
-            )
-            if canonical_directory in visited_directories:
-                continue
-            visited_directories.add(canonical_directory)
-
+        for resolved_directory, child_directories in self._resource_directories(notes_root, "note"):
             try:
                 with os.scandir(resolved_directory.filesystem_path) as entries:
                     directory_entries = sorted(entries, key=lambda entry: entry.name)
@@ -144,7 +96,6 @@ class NoteConverter(BaseConverter):
                 continue
 
             resolved_entries: dict[str, ResolvedProjectSourcePath | None] = {}
-            child_directories: list[ResolvedProjectSourcePath] = []
             text_entries: list[tuple[str, ResolvedProjectSourcePath]] = []
             for entry in directory_entries:
                 lower_name = entry.name.casefold()
@@ -209,8 +160,6 @@ class NoteConverter(BaseConverter):
                     )
                 )
 
-            pending_directories.extend(reversed(child_directories))
-
         return note_assets
 
     def _indexed_note_plan(self) -> _NoteConversionPlan | None:
@@ -220,91 +169,9 @@ class NoteConverter(BaseConverter):
             manifest,
             resource_type="note",
         )
-        if manifest.yyp_path is None or any(
-            diagnostic.code == "GM2GD-PROJECT-YYP-MALFORMED"
-            for diagnostic in manifest.diagnostics
-        ):
+        if manifest.yyp_path is None or has_malformed_yyp(manifest):
             return None
         return self._plan_manifest_notes(manifest)
-
-    def _declared_note_resources(
-        self,
-        manifest: GameMakerProjectManifest,
-    ) -> tuple[tuple[_DeclaredNoteResource, ...], ...]:
-        """Return every logical YYP note, including rejected declarations."""
-        declared_by_name: dict[str, list[_DeclaredNoteResource]] = {}
-        seen_declarations: set[tuple[str, str | None]] = set()
-
-        def add(resource: _DeclaredNoteResource) -> None:
-            declaration_key = (resource.name, resource.source_path)
-            if not resource.name or declaration_key in seen_declarations:
-                return
-            seen_declarations.add(declaration_key)
-            declared_by_name.setdefault(resource.name, []).append(resource)
-
-        for resource in manifest.resources:
-            is_note = (
-                resource.kind.casefold() == "notes"
-                or resource.resource_type.casefold() == "gmnotes"
-            )
-            if not is_note:
-                continue
-            manifest_field = (
-                f"{resource.source.field_path}.id.path"
-                if resource.source is not None and resource.source.field_path
-                else "resources[].id.path"
-            )
-            add(
-                _DeclaredNoteResource(
-                    name=resource.name,
-                    source_path=resource.path,
-                    owner_source_path=manifest.yyp_path,
-                    manifest_field=manifest_field,
-                )
-            )
-
-        for diagnostic in manifest.diagnostics:
-            if (
-                diagnostic.code != "GM2GD-SOURCE-PATH-REJECTED"
-                or not diagnostic.resource
-                or not self._manifest_diagnostic_is_note(diagnostic)
-            ):
-                continue
-            add(
-                _DeclaredNoteResource(
-                    name=diagnostic.resource,
-                    source_path=None,
-                    owner_source_path=(
-                        diagnostic.source.path
-                        if diagnostic.source is not None
-                        else manifest.yyp_path
-                    ),
-                    manifest_field=(
-                        diagnostic.source.field_path
-                        if diagnostic.source is not None
-                        else None
-                    ),
-                )
-            )
-
-        return tuple(
-            tuple(resources)
-            for resources in declared_by_name.values()
-        )
-
-    @staticmethod
-    def _manifest_diagnostic_is_note(
-        diagnostic: ProjectManifestDiagnostic,
-    ) -> bool:
-        resource_kind = diagnostic.resource_kind
-        resource_type = diagnostic.resource_type
-        return (
-            isinstance(resource_kind, str)
-            and resource_kind.casefold() == "notes"
-        ) or (
-            isinstance(resource_type, str)
-            and resource_type.casefold() in {"note", "gmnotes"}
-        )
 
     def _plan_manifest_notes(
         self,
@@ -315,55 +182,15 @@ class NoteConverter(BaseConverter):
         available_assets: list[_NoteAsset] = []
         skipped_keys: list[str] = []
 
-        for declarations in self._declared_note_resources(manifest):
+        for declarations in grouped_declarations(manifest, "note"):
             note_name = declarations[0].name
             selected_asset: _NoteAsset | None = None
-            unavailable_reason = (
-                "all of its manifest source paths are unavailable"
-            )
+            unavailable_reason = "all of its manifest source paths are unavailable"
 
             for declaration in declarations:
-                if declaration.source_path is None:
-                    unavailable_reason = "its manifest source path was rejected"
-                    continue
-                resolved_metadata = self._resolve_project_source(
-                    declaration.source_path,
-                    owner_source_path=declaration.owner_source_path,
-                    resource=note_name,
-                    resource_type="note",
-                    field=declaration.manifest_field,
-                )
+                resolved_metadata, unavailable_reason = self._resolve_declared_metadata("note", declaration)
                 if resolved_metadata is None:
-                    unavailable_reason = (
-                        "its manifest source path is unavailable"
-                    )
                     continue
-                try:
-                    validate_project_resource_source_path(
-                        resolved_metadata,
-                        "notes",
-                    )
-                except ProjectSourcePathError as exc:
-                    self._report_source_path_rejection(
-                        declaration.source_path,
-                        exc,
-                        owner_source_path=declaration.owner_source_path,
-                        resource=note_name,
-                        resource_type="note",
-                        field=declaration.manifest_field,
-                    )
-                    unavailable_reason = (
-                        "its manifest source path is outside the notes "
-                        "resource family or is not .yy metadata"
-                    )
-                    continue
-                if not os.path.isfile(resolved_metadata.filesystem_path):
-                    unavailable_reason = (
-                        f"metadata is missing at "
-                        f"{resolved_metadata.source_path!r}"
-                    )
-                    continue
-
                 text_path = os.path.splitext(
                     resolved_metadata.filesystem_path
                 )[0] + ".txt"
@@ -397,8 +224,8 @@ class NoteConverter(BaseConverter):
             requested_keys.append(note_name)
             if selected_asset is None:
                 skipped_keys.append(note_name)
-                self._report_unavailable_declared_note(
-                    declarations[0],
+                self._report_unavailable_resource(
+                    "note", declarations[0],
                     reason=unavailable_reason,
                 )
             else:
@@ -409,35 +236,6 @@ class NoteConverter(BaseConverter):
             available_assets=tuple(available_assets),
             skipped_keys=tuple(skipped_keys),
         )
-
-    def _report_unavailable_declared_note(
-        self,
-        resource: _DeclaredNoteResource,
-        *,
-        reason: str,
-    ) -> None:
-        message = (
-            "Warning: Skipping manifest-declared GameMaker note "
-            f"{resource.name!r} because {reason}."
-        )
-        if self.diagnostics is not None:
-            self.diagnostics.add(
-                "warning",
-                "GM2GD-NOTE-SOURCE-UNAVAILABLE",
-                message,
-                source_path=self._diagnostic_source_path(
-                    resource.owner_source_path
-                ),
-                resource=resource.name,
-                resource_type="note",
-                manifest_entry=resource.manifest_field,
-                workaround=(
-                    "Restore the declared GameMaker note .yy metadata and its "
-                    "companion .txt file inside the project root, or remove "
-                    "the stale YYP declaration."
-                ),
-            )
-        self._safe_log(message)
 
     def convert_notes(self) -> None:
         godot_notes_path = os.path.join(self.godot_project_path, "notes")

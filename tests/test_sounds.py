@@ -29,6 +29,12 @@ from src.conversion.sound_metadata import (
 from src.conversion.sounds import SoundConverter, SoundData
 from src.conversion.type_defs import ConversionRunning, LogCallback, ProgressCallback
 from src.localization import get_localized
+from tests.converter_test_support import (
+    ProjectBoundaryCase,
+    ProjectDirectoryCase,
+    assert_resource_counts,
+    diagnostics_for,
+)
 
 SoundYY: TypeAlias = dict[str, object]
 
@@ -83,18 +89,12 @@ def _make_sound_yy(base_dir: str, sound_name: str, overrides: SoundYY | None = N
     return yy_path
 
 
-class TestSoundConverterBasic(unittest.TestCase):
+class TestSoundConverterBasic(ProjectDirectoryCase):
     """Test SoundConverter copies audio files via .yy discovery."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         _make_sound_yy(self.gm_dir, "jump")
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _make_converter(self, **kwargs: Unpack[SoundConverterKwargs]) -> SoundConverter:
         defaults: SoundConverterKwargs = {
@@ -166,10 +166,9 @@ class TestSoundConverterBasic(unittest.TestCase):
         self.assertNotIn('\n[remap]\nimporter=', content)
 
 
-class TestSoundGeneratedPathCollisions(unittest.TestCase):
+class TestSoundGeneratedPathCollisions(ProjectDirectoryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
+        super().setUp()
         _make_sound_yy(self.gm_dir, "sndHit", {"soundFile": "sound.wav"})
         _make_sound_yy(self.gm_dir, "snd_hit", {"soundFile": "sound.wav"})
         for index, resource_name in enumerate(("sndHit", "snd_hit"), start=1):
@@ -179,18 +178,8 @@ class TestSoundGeneratedPathCollisions(unittest.TestCase):
             ) as sound_file:
                 sound_file.write(bytes([index]) * 64)
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_emitted_sounds_match_collision_safe_registry_paths(self) -> None:
-        converter = SoundConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda _message: None,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(SoundConverter, log_callback=lambda _message: None)
         converter.convert_all()
 
         paths = build_asset_output_paths(self.gm_dir, self.godot_dir)["sounds"]
@@ -225,14 +214,7 @@ class TestSoundGeneratedPathCollisions(unittest.TestCase):
         for _attempt in range(4):
             shutil.rmtree(self.godot_dir)
             os.makedirs(self.godot_dir)
-            SoundConverter(
-                self.gm_dir,
-                self.godot_dir,
-                log_callback=lambda _message: None,
-                progress_callback=lambda _value: None,
-                conversion_running=lambda: True,
-                max_workers=2,
-            ).convert_all()
+            self.make_converter(SoundConverter, log_callback=lambda _message: None, max_workers=2).convert_all()
             output_path = os.path.join(
                 self.godot_dir,
                 "sounds",
@@ -243,25 +225,11 @@ class TestSoundGeneratedPathCollisions(unittest.TestCase):
                 self.assertEqual(sound_file.read(), bytes([1]) * 64)
 
 
-class TestSoundConverterFormats(unittest.TestCase):
+class TestSoundConverterFormats(ProjectDirectoryCase):
     """Test that different audio formats produce correct .import files."""
 
-    def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self):
-        return SoundConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(SoundConverter)
 
     def test_mp3_import(self):
         _make_sound_yy(self.gm_dir, "bgm", overrides={
@@ -347,25 +315,11 @@ class TestSoundConverterFormats(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.godot_dir, "sounds", "snd_mystery", "snd_mystery.import")))
 
 
-class TestSoundConverterMetadata(unittest.TestCase):
+class TestSoundConverterMetadata(ProjectDirectoryCase):
     """Test that sound metadata is logged correctly."""
 
-    def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self):
-        return SoundConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(SoundConverter)
 
     def test_volume_logging(self):
         _make_sound_yy(self.gm_dir, "quiet", overrides={"volume": 0.5})
@@ -431,17 +385,8 @@ class TestSoundConverterMetadata(unittest.TestCase):
         self.assertEqual(result['audioGroupId'], "audiogroup_sfx")
 
 
-class TestSoundConverterAudioGroupMap(unittest.TestCase):
+class TestSoundConverterAudioGroupMap(ProjectDirectoryCase):
     """Test sound-to-audio-group mapping export."""
-
-    def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _make_converter(self, **kwargs: Unpack[SoundConverterKwargs]) -> SoundConverter:
         defaults: SoundConverterKwargs = {
@@ -582,17 +527,8 @@ class TestSoundConverterVolumeConversion(unittest.TestCase):
         self.assertAlmostEqual(SoundConverter._volume_to_db(0.25), -12.04, places=1)
 
 
-class TestSoundConverterSubfolders(unittest.TestCase):
+class TestSoundConverterSubfolders(ProjectDirectoryCase):
     """Test that GM folder hierarchy is respected."""
-
-    def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _make_converter(self, **kwargs: Unpack[SoundConverterKwargs]) -> SoundConverter:
         defaults: SoundConverterKwargs = {
@@ -676,30 +612,13 @@ class TestSoundConverterSubfolders(unittest.TestCase):
         )
 
 
-class TestSoundConverterSourcePathContainment(unittest.TestCase):
-    def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.outside_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-        shutil.rmtree(self.outside_dir)
-
+class TestSoundConverterSourcePathContainment(ProjectBoundaryCase):
     def _make_converter(
         self,
         diagnostics: DiagnosticCollector | None = None,
     ) -> SoundConverter:
-        return SoundConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=diagnostics,
+        return self.make_converter(
+            SoundConverter, log_callback=self.logs.append, max_workers=1, diagnostics=diagnostics,
         )
 
     def _write_yyp(self, resources: list[tuple[str, str]]) -> None:
@@ -777,15 +696,7 @@ class TestSoundConverterSourcePathContainment(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, skipped=1)
         self.assertTrue(
             any(
                 diagnostic.code == "GM2GD-SOUND-SOURCE-UNAVAILABLE"
@@ -823,17 +734,7 @@ class TestSoundConverterSourcePathContainment(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=1,
-                completed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=1, completed=1, skipped=1)
         self.assertTrue(
             os.path.isfile(
                 os.path.join(
@@ -889,15 +790,7 @@ class TestSoundConverterSourcePathContainment(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, skipped=1)
         diagnostic_codes = {
             diagnostic.code for diagnostic in diagnostics.diagnostics()
         }
@@ -929,11 +822,7 @@ class TestSoundConverterSourcePathContainment(unittest.TestCase):
         sound_files = self._make_converter(diagnostics).find_sound_files()
 
         self.assertEqual(sound_files, [])
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1, rejected)
         self.assertEqual(rejected[0].source_path, "SoundPaths.yyp")
         self.assertEqual(rejected[0].resource, "snd_cross_family")
@@ -1038,11 +927,7 @@ class TestSoundConverterSourcePathContainment(unittest.TestCase):
                 assert result is not None
                 self.assertFalse(result["success"])
 
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), len(unsafe_paths), rejected)
         self.assertEqual(
             {diagnostic.source_path for diagnostic in rejected},
@@ -1108,11 +993,7 @@ class TestSoundConverterSourcePathContainment(unittest.TestCase):
             self.assertFalse(
                 os.path.exists(os.path.join(self.godot_dir, "sounds", sound_name))
             )
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), len(malformed_values), rejected)
         self.assertEqual(
             {diagnostic.resource for diagnostic in rejected},
@@ -1145,31 +1026,14 @@ class TestSoundConverterSourcePathContainment(unittest.TestCase):
         self._write_sound_yy(sound_name, unsafe_reference)
         diagnostics = DiagnosticCollector()
         rejection_logs: list[str] = []
-        sound_converter = SoundConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=rejection_logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=diagnostics,
+        sound_converter = self.make_converter(
+            SoundConverter, log_callback=rejection_logs.append, max_workers=1, diagnostics=diagnostics,
         )
 
         sound_converter.convert_all()
-        AssetRegistryConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=rejection_logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            diagnostics=diagnostics,
-        ).build_entries()
+        self.make_converter(AssetRegistryConverter, log_callback=rejection_logs.append, diagnostics=diagnostics).build_entries()
 
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1, rejected)
         emitted_rejections = [
             message
@@ -1210,11 +1074,7 @@ class TestSoundConverterSourcePathContainment(unittest.TestCase):
         sound_files = self._make_converter(diagnostics).find_sound_files()
 
         self.assertEqual(sound_files, [safe_yy])
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1, rejected)
         self.assertEqual(rejected[0].source_path, "sounds")
         self.assertEqual(rejected[0].resource, "snd_directory_link")
@@ -1240,11 +1100,7 @@ class TestSoundConverterSourcePathContainment(unittest.TestCase):
         sound_files = self._make_converter(diagnostics).find_sound_files()
 
         self.assertEqual(sound_files, [])
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1, rejected)
         self.assertEqual(rejected[0].source_path, "SoundPaths.yyp")
         self.assertEqual(rejected[0].resource, "snd_escape")
@@ -1267,11 +1123,7 @@ class TestSoundConverterSourcePathContainment(unittest.TestCase):
         sound_files = self._make_converter(diagnostics).find_sound_files()
 
         self.assertEqual(sound_files, [])
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1, rejected)
         self.assertEqual(rejected[0].source_path, "sounds/snd_link")
         self.assertEqual(rejected[0].resource, "snd_link")
@@ -1280,25 +1132,11 @@ class TestSoundConverterSourcePathContainment(unittest.TestCase):
         self.assertIn(linked_yy, rejected[0].message)
 
 
-class TestSoundConverterEdgeCases(unittest.TestCase):
+class TestSoundConverterEdgeCases(ProjectDirectoryCase):
     """Test error handling and edge cases."""
 
-    def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self):
-        return SoundConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(SoundConverter)
 
     def test_missing_audio_file(self):
         """If the .yy references a file that doesn't exist, skip gracefully."""

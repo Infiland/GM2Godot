@@ -1,24 +1,9 @@
 from __future__ import annotations
 
-import json
-import tempfile
 import unittest
-from pathlib import Path
 
 from src.conversion.gml_runtime import GML_RUNTIME_SCRIPT
-from tests.gamemaker_project_support import (
-    EVENT_CREATE,
-    GameMakerObject,
-    GameMakerProject,
-    GameMakerRoom,
-    InstanceLayer,
-    RoomInstance,
-    add_probe_autoload,
-    convert_gamemaker_project,
-    run_converted_project,
-    write_gamemaker_project,
-)
-from tests.godot_test_support import find_smoke_godot_binary
+from tests.gamemaker_project_support import assert_create_record
 
 _SCRIPTS = (
     "function record(_key, _text) {\n"
@@ -30,21 +15,6 @@ _SCRIPTS = (
     "function bare_return(_a) { if (_a) return; return 5; }\n"
     "function exit_early(_a) { if (_a) exit; return 5; }\n"
 )
-
-_PROBE = """extends Node
-
-const GMRuntime = preload("res://gm2godot/gml_runtime.gd")
-
-var _frames = 0
-
-
-func _process(_delta):
-	_frames += 1
-	if _frames == 6:
-		var scope = GMRuntime.gml_global_scope()
-		print("RECORD " + JSON.stringify(scope.get("record", {})))
-		get_tree().quit(0)
-"""
 
 # A GML value is never a raw null: GameMaker's arrays, grids, lists and
 # functions give 0 or undefined where the converted GDScript left null, and
@@ -133,19 +103,6 @@ _CREATE = (
     'record("json_plain", string(_plain.a[0]) + string(_plain.a[1].b) + _plain.c);\n'
 )
 
-_PROJECT = GameMakerProject(
-    name="GmlNullValues",
-    scripts={"scr_helpers": _SCRIPTS},
-    objects=(GameMakerObject("o_probe", {EVENT_CREATE: _CREATE}),),
-    rooms=(
-        GameMakerRoom(
-            "r_main",
-            layers=(InstanceLayer("Instances", 0, (RoomInstance("inst_probe", "o_probe", 0, 0),)),),
-            creation_order=("inst_probe",),
-        ),
-    ),
-)
-
 _EXPECTED = {
     "array_create": "1T",
     "array_create_undefined": "T",
@@ -183,27 +140,8 @@ class TestGmlNullValuesGodot(unittest.TestCase):
         self.assertLess(body.index('contains("null")'), body.index("_gml_json_nulls_to_undefined(decoded)"))
 
     def test_gml_values_are_never_a_raw_null(self) -> None:
-        godot_binary = find_smoke_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
-
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            write_gamemaker_project(root / "gamemaker", _PROJECT)
-            convert_gamemaker_project(root / "gamemaker", root / "godot")
-            add_probe_autoload(root / "godot", _PROBE)
-            result = run_converted_project(godot_binary, root / "godot")
-            output = result.stdout + result.stderr
-
-        self.assertEqual(result.returncode, 0, output)
-        # Not "ERROR:" alone: a struct holding a method bound to itself is a
-        # reference cycle Godot reports as leaked when the run quits.
-        for failure in ("GML runtime error", "SCRIPT ERROR", "Parse Error"):
-            self.assertNotIn(failure, output)
-        record_lines = [line for line in output.splitlines() if line.startswith("RECORD ")]
-        self.assertEqual(len(record_lines), 1, output)
-        record = json.loads(record_lines[0].removeprefix("RECORD "))
-        self.assertEqual(record, _EXPECTED, output)
+        # Godot can report a reference cycle at exit when a struct holds a method bound to itself.
+        assert_create_record(self, "GmlNullValues", _SCRIPTS, _CREATE, _EXPECTED)
 
 
 if __name__ == "__main__":

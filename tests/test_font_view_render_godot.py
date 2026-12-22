@@ -20,9 +20,6 @@ centres, so nearest sampling has no ties.
 from __future__ import annotations
 
 import json
-import os
-import shutil
-import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -30,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
-from PIL import Image, ImageChops
+from PIL import Image
 
 from src.conversion.asset_registry import AssetRegistryConverter, render_asset_registry_script
 from src.conversion.diagnostics import DiagnosticCollector
@@ -51,7 +48,7 @@ from tests.gamemaker_font_reference import (
     write_font_project,
     write_gamemaker_font,
 )
-from tests.godot_test_support import find_smoke_godot_binary, write_fixture_text
+from tests.godot_test_support import assert_font_pixels, render_frame, require_smoke_godot, write_fixture_text
 
 _FONT = "fnt_view"
 _VIEW_SIZE = 64
@@ -270,32 +267,16 @@ def _project_settings() -> str:
     )
 
 
-def _max_channel_difference(actual: Image.Image, expected: Image.Image) -> int:
-    worst = 0
-    for band in ImageChops.difference(actual, expected).split():
-        high = band.getextrema()[1]
-        if isinstance(high, (int, float)):
-            worst = max(worst, int(high))
-    return worst
-
-
 class TestFontViewRenderGodot(unittest.TestCase):
     godot_binary: ClassVar[str]
-    workspace: ClassVar[tempfile.TemporaryDirectory[str]]
     root: ClassVar[Path]
     project_dir: ClassVar[Path]
     reference: ClassVar[GameMakerTextReference]
 
     @classmethod
     def setUpClass(cls) -> None:
-        godot_binary = find_smoke_godot_binary()
-        if godot_binary is None:
-            raise unittest.SkipTest("Godot binary not available")
-        if shutil.which("xvfb-run") is None:
-            raise unittest.SkipTest("xvfb-run is not available for an OpenGL render")
-        cls.godot_binary = godot_binary
-        cls.workspace = tempfile.TemporaryDirectory()
-        cls.root = Path(cls.workspace.name)
+        cls.godot_binary = require_smoke_godot()
+        cls.root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
         cls.project_dir = cls.root / "godot"
         gm_dir = cls.root / "gm"
         gm_dir.mkdir()
@@ -326,60 +307,16 @@ class TestFontViewRenderGodot(unittest.TestCase):
         write_fixture_text(cls.project_dir / "drawer.gd", _drawer_script(data_path))
         write_fixture_text(cls.project_dir / "room.tscn", _room_scene())
 
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.workspace.cleanup()
-
-    def _render(self) -> Image.Image:
+    def test_text_under_zoomed_view_and_scaled_gui_matches_gamemaker_pixels(self) -> None:
         validation = validate_generated_godot_project(str(self.project_dir), godot_binary=self.godot_binary, timeout=180)
         self.assertEqual(validation.status, "passed", validation.output)
-        movie_dir = self.root / "movie"
-        movie_dir.mkdir(exist_ok=True)
-        completed = subprocess.run(
-            [
-                "xvfb-run",
-                "-a",
-                "-s",
-                f"-screen 0 {_PORT_SIZE + 64}x{_PORT_SIZE + 64}x24",
-                self.godot_binary,
-                "--path",
-                str(self.project_dir),
-                "--rendering-driver",
-                "opengl3",
-                "--write-movie",
-                str(movie_dir / "frame.png"),
-                "--fixed-fps",
-                "60",
-                "--quit-after",
-                "3",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=300,
-            check=False,
-            env=dict(os.environ, HOME=str(self.root)),
-        )
-        output = completed.stdout + completed.stderr
-        self.assertNotIn("SCRIPT ERROR", output)
-        frames = sorted(movie_dir.glob("frame*.png"))
-        if not frames:
-            self.skipTest("OpenGL rendering is unavailable: " + output[-2000:])
-        with Image.open(frames[-1]) as frame:
-            return frame.convert("RGB")
-
-    def test_text_under_zoomed_view_and_scaled_gui_matches_gamemaker_pixels(self) -> None:
-        actual = self._render()
+        actual = render_frame(self.godot_binary, self.project_dir, self.root, _PORT_SIZE, _PORT_SIZE)
         expected = Image.new("RGBA", (_PORT_SIZE, _PORT_SIZE), (0, 0, 0, 255))
         with Image.open(self.project_dir / "fonts" / f"{_FONT}.png") as page:
             atlas = page.convert("RGBA")
         for text in _TEXTS:
             rasterize_vertex_quads(expected, atlas, text.screen_quads(self.reference))
-        self.assertEqual(actual.size, expected.size)
-        differing = ImageChops.difference(actual, expected.convert("RGB")).getbbox()
-        # Blending may round differently between drivers; a misplaced glyph
-        # differs by far more than a couple of levels.
-        worst = _max_channel_difference(actual, expected.convert("RGB"))
-        self.assertLessEqual(worst, 2, f"render differs from GameMaker by up to {worst} levels in {differing}")
+        assert_font_pixels(self, actual, expected)
 
 
 if __name__ == "__main__":

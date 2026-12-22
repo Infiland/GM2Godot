@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import stat
 from dataclasses import dataclass, replace
-from typing import Callable, Mapping, TypeAlias
+from typing import Callable, Mapping, TypeAlias, TypedDict
 
 from src.conversion.architecture_policy import (
     ArchitecturePolicyPublicationReceipt,
@@ -96,6 +96,13 @@ CONVERSION_CATEGORIES: dict[str, list[str]] = {
 
 ConverterFn: TypeAlias = Callable[[], object]
 StagedOutputFinalizer: TypeAlias = Callable[[str], None]
+
+
+class _ConverterOptions(TypedDict):
+    update_log_callback: LogCallback
+    compact_logging: bool
+    max_workers: int | None
+    diagnostics: DiagnosticCollector
 
 
 def _before_conversion_transaction_phase(
@@ -1273,182 +1280,44 @@ class Converter:
         )
 
     def _build_step_runners(self, context: ConversionContext) -> dict[str, ConverterFn]:
-        project_settings = ProjectSettingsConverter(
-            context.gm_project_path,
-            context.godot_project_path,
-            context.log_callback,
-            context.progress_callback,
-            context.is_running,
-            gm_platform=context.target_platform,
+        args = (
+            context.gm_project_path, context.godot_project_path,
+            context.log_callback, context.progress_callback, context.is_running,
+        )
+        options = _ConverterOptions(
+            update_log_callback=context.update_log_callback,
+            compact_logging=context.compact_logging,
             max_workers=context.max_workers,
             diagnostics=context.diagnostics,
         )
+        project_settings = ProjectSettingsConverter(
+            *args, gm_platform=context.target_platform, max_workers=context.max_workers, diagnostics=context.diagnostics,
+        )
 
+        # Keep each converter lazy so disabled steps never inspect the project.
+        run = self._run_base_converter
+        setting = self._run_project_setting
         return {
-            "game_icon": lambda: self._run_project_setting(
-                project_settings.convert_icon,
-                context.is_running,
-            ),
-            "project_name": lambda: self._run_project_setting(
-                project_settings.update_project_name,
-                context.is_running,
-            ),
-            "project_settings": lambda: self._run_project_setting(
-                project_settings.update_project_settings,
-                context.is_running,
-            ),
-            "audio_buses": lambda: self._run_project_setting(
-                project_settings.generate_audio_bus_layout,
-                context.is_running,
-            ),
-            "sprites": lambda: self._run_base_converter(
-                SpriteConverter(
-                    context.gm_project_path,
-                    context.godot_project_path,
-                    context.log_callback,
-                    context.progress_callback,
-                    context.is_running,
-                    update_log_callback=context.update_log_callback,
-                    compact_logging=context.compact_logging,
-                    max_workers=context.max_workers,
-                    diagnostics=context.diagnostics,
-                )
-            ),
-            "fonts": lambda: self._run_base_converter(
-                FontConverter(
-                    context.gm_project_path,
-                    context.godot_project_path,
-                    context.log_callback,
-                    context.progress_callback,
-                    context.is_running,
-                    update_log_callback=context.update_log_callback,
-                    compact_logging=context.compact_logging,
-                    max_workers=context.max_workers,
-                    diagnostics=context.diagnostics,
-                )
-            ),
-            "tilesets": lambda: self._run_base_converter(
-                TileSetConverter(
-                    context.gm_project_path,
-                    context.godot_project_path,
-                    context.log_callback,
-                    context.progress_callback,
-                    context.is_running,
-                    update_log_callback=context.update_log_callback,
-                    compact_logging=context.compact_logging,
-                    max_workers=context.max_workers,
-                    diagnostics=context.diagnostics,
-                )
-            ),
-            "sounds": lambda: self._run_base_converter(
-                SoundConverter(
-                    context.gm_project_path,
-                    context.godot_project_path,
-                    context.log_callback,
-                    context.progress_callback,
-                    context.is_running,
-                    update_log_callback=context.update_log_callback,
-                    compact_logging=context.compact_logging,
-                    max_workers=context.max_workers,
-                    organize_by_audio_group=context.group_sounds_by_audio_group,
-                    diagnostics=context.diagnostics,
-                )
-            ),
-            "notes": lambda: self._run_base_converter(
-                NoteConverter(
-                    context.gm_project_path,
-                    context.godot_project_path,
-                    context.log_callback,
-                    context.progress_callback,
-                    context.is_running,
-                    update_log_callback=context.update_log_callback,
-                    compact_logging=context.compact_logging,
-                    max_workers=context.max_workers,
-                    diagnostics=context.diagnostics,
-                )
-            ),
-            "shaders": lambda: self._run_base_converter(
-                ShaderConverter(
-                    context.gm_project_path,
-                    context.godot_project_path,
-                    context.log_callback,
-                    context.progress_callback,
-                    context.is_running,
-                    update_log_callback=context.update_log_callback,
-                    compact_logging=context.compact_logging,
-                    max_workers=context.max_workers,
-                    diagnostics=context.diagnostics,
-                )
-            ),
-            "included_files": lambda: self._run_base_converter(
-                IncludedFilesConverter(
-                    context.gm_project_path,
-                    context.godot_project_path,
-                    context.log_callback,
-                    context.progress_callback,
-                    context.is_running,
-                    update_log_callback=context.update_log_callback,
-                    compact_logging=context.compact_logging,
-                    max_workers=context.max_workers,
-                    diagnostics=context.diagnostics,
-                )
-            ),
-            "scripts": lambda: self._run_base_converter(
-                ScriptConverter(
-                    context.gm_project_path,
-                    context.godot_project_path,
-                    context.log_callback,
-                    context.progress_callback,
-                    context.is_running,
-                    update_log_callback=context.update_log_callback,
-                    compact_logging=context.compact_logging,
-                    max_workers=context.max_workers,
-                    diagnostics=context.diagnostics,
-                    macro_configuration=context.target_platform,
-                )
-            ),
-            "objects": lambda: self._run_base_converter(
-                ObjectConverter(
-                    context.gm_project_path,
-                    context.godot_project_path,
-                    context.log_callback,
-                    context.progress_callback,
-                    context.is_running,
-                    update_log_callback=context.update_log_callback,
-                    compact_logging=context.compact_logging,
-                    max_workers=context.max_workers,
-                    diagnostics=context.diagnostics,
-                    macro_configuration=context.target_platform,
-                )
-            ),
-            "rooms": lambda: self._run_base_converter(
-                RoomConverter(
-                    context.gm_project_path,
-                    context.godot_project_path,
-                    context.log_callback,
-                    context.progress_callback,
-                    context.is_running,
-                    update_log_callback=context.update_log_callback,
-                    compact_logging=context.compact_logging,
-                    max_workers=context.max_workers,
-                    diagnostics=context.diagnostics,
-                    macro_configuration=context.target_platform,
-                )
-            ),
-            "asset_registry": lambda: self._run_base_converter(
-                AssetRegistryConverter(
-                    context.gm_project_path,
-                    context.godot_project_path,
-                    context.log_callback,
-                    context.progress_callback,
-                    context.is_running,
-                    update_log_callback=context.update_log_callback,
-                    compact_logging=context.compact_logging,
-                    max_workers=context.max_workers,
-                    organize_sounds_by_audio_group=context.group_sounds_by_audio_group,
-                    macro_configuration=context.target_platform,
-                    diagnostics=context.diagnostics,
-                    enforce_managed_resource_outputs=True,
-                )
-            ),
+            "game_icon": lambda: setting(project_settings.convert_icon, context.is_running),
+            "project_name": lambda: setting(project_settings.update_project_name, context.is_running),
+            "project_settings": lambda: setting(project_settings.update_project_settings, context.is_running),
+            "audio_buses": lambda: setting(project_settings.generate_audio_bus_layout, context.is_running),
+            "sprites": lambda: run(SpriteConverter(*args, **options)),
+            "fonts": lambda: run(FontConverter(*args, **options)),
+            "tilesets": lambda: run(TileSetConverter(*args, **options)),
+            "sounds": lambda: run(SoundConverter(
+                *args, **options, organize_by_audio_group=context.group_sounds_by_audio_group,
+            )),
+            "notes": lambda: run(NoteConverter(*args, **options)),
+            "shaders": lambda: run(ShaderConverter(*args, **options)),
+            "included_files": lambda: run(IncludedFilesConverter(*args, **options)),
+            "scripts": lambda: run(ScriptConverter(*args, **options, macro_configuration=context.target_platform)),
+            "objects": lambda: run(ObjectConverter(*args, **options, macro_configuration=context.target_platform)),
+            "rooms": lambda: run(RoomConverter(*args, **options, macro_configuration=context.target_platform)),
+            "asset_registry": lambda: run(AssetRegistryConverter(
+                *args, **options,
+                organize_sounds_by_audio_group=context.group_sounds_by_audio_group,
+                macro_configuration=context.target_platform,
+                enforce_managed_resource_outputs=True,
+            )),
         }

@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import json
-import tempfile
 import unittest
-from pathlib import Path
 
 from tests.gamemaker_project_support import (
     EVENT_CREATE,
@@ -15,12 +13,8 @@ from tests.gamemaker_project_support import (
     GameMakerRoom,
     InstanceLayer,
     RoomInstance,
-    add_probe_autoload,
-    convert_gamemaker_project,
-    run_converted_project,
-    write_gamemaker_project,
+    run_project_probe,
 )
-from tests.godot_test_support import find_smoke_godot_binary
 
 _TRACE_SCRIPT = (
     "function trace(_text) {\n"
@@ -253,19 +247,7 @@ class TestRoomStartGodot(unittest.TestCase):
         self.assertEqual(trace, _PERSISTENT_TRACE)
 
     def _run_trace(self, project: GameMakerProject) -> list[str]:
-        godot_binary = find_smoke_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
-
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            write_gamemaker_project(root / "gamemaker", project)
-            convert_gamemaker_project(root / "gamemaker", root / "godot")
-            add_probe_autoload(root / "godot", _PROBE)
-            result = run_converted_project(godot_binary, root / "godot")
-            output = result.stdout + result.stderr
-
-        self.assertEqual(result.returncode, 0, output)
+        output = run_project_probe(self, project, _PROBE)
         self.assertNotIn("ERROR:", output)
         self.assertNotIn("WARNING:", output)
         trace_lines = [line for line in output.splitlines() if line.startswith("ROOM_START_TRACE ")]

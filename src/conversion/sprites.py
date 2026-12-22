@@ -15,12 +15,8 @@ from src.conversion.generated_paths import (
     generated_resource_directory,
     generated_resource_stem,
 )
+from src.conversion.manifest_resources import DeclaredResource, has_malformed_yyp
 from src.conversion.project_manifest import load_gamemaker_project_manifest
-from src.conversion.project_source_paths import (
-    ProjectSourcePathError,
-    ResolvedProjectSourcePath,
-    validate_project_resource_source_path,
-)
 from src.conversion.resource_reference_metadata import (
     capture_sprite_resource_declaration,
 )
@@ -67,14 +63,6 @@ SpriteProcessResult = tuple[str, int, int, str, str]
 
 
 @dataclass(frozen=True)
-class _DeclaredSpriteResource:
-    name: str
-    source_path: str | None
-    owner_source_path: str | None
-    manifest_field: str | None
-
-
-@dataclass(frozen=True)
 class _MaskRectangle:
     x: int
     y: int
@@ -109,7 +97,7 @@ class SpriteConverter(BaseConverter):
         self._sprite_yy_paths: dict[str, str] = {}
         self._sprite_owner_yy_paths: dict[str, str] = {}
         self._sprites_without_yy: set[str] = set()
-        self._yyp_declared_sprites: dict[str, _DeclaredSpriteResource] = {}
+        self._yyp_declared_sprites: dict[str, DeclaredResource] = {}
 
     def _get_valid_sprite_names(
         self,
@@ -144,10 +132,7 @@ class SpriteConverter(BaseConverter):
             )
             if resolved_yyp is None:
                 return None
-            if any(
-                diagnostic.code == "GM2GD-PROJECT-YYP-MALFORMED"
-                for diagnostic in manifest.diagnostics
-            ):
+            if has_malformed_yyp(manifest):
                 raise TypeError("GameMaker project root must be an object")
             data = manifest.raw_data
 
@@ -167,7 +152,7 @@ class SpriteConverter(BaseConverter):
                     manifest_field = f"resources[{resource_index}].id.path"
                     self._yyp_declared_sprites.setdefault(
                         name,
-                        _DeclaredSpriteResource(
+                        DeclaredResource(
                             name=name,
                             source_path=(
                                 raw_path_value
@@ -194,20 +179,11 @@ class SpriteConverter(BaseConverter):
                     )
                     if resolved_path is None:
                         continue
-                    try:
-                        validate_project_resource_source_path(
-                            resolved_path,
-                            "sprites",
-                        )
-                    except ProjectSourcePathError as exc:
-                        self._report_source_path_rejection(
-                            path,
-                            exc,
-                            owner_source_path=resolved_yyp.source_path,
-                            resource=name,
-                            resource_type="sprite",
-                            field=manifest_field,
-                        )
+                    if not self._source_has_resource_kind(
+                        resolved_path, "sprites", resource_type="sprite",
+                        rejected_path=path, owner_source_path=resolved_yyp.source_path,
+                        resource=name, field=manifest_field,
+                    ):
                         continue
                     yy_path = resolved_path.filesystem_path
                     self._yyp_sprite_yy_paths[name] = yy_path
@@ -225,34 +201,6 @@ class SpriteConverter(BaseConverter):
             self._yyp_declared_sprites = {}
             self._safe_log(get_localized("Console_Convertor_Sprites_YYPFilterWarning"))
             return None
-
-    def _report_unavailable_declared_sprite(
-        self,
-        resource: _DeclaredSpriteResource,
-        *,
-        reason: str,
-    ) -> None:
-        message = (
-            "Warning: Skipping manifest-declared GameMaker sprite "
-            f"{resource.name!r} because {reason}."
-        )
-        if self.diagnostics is not None:
-            self.diagnostics.add(
-                "warning",
-                "GM2GD-SPRITE-SOURCE-UNAVAILABLE",
-                message,
-                source_path=self._diagnostic_source_path(
-                    resource.owner_source_path
-                ),
-                resource=resource.name,
-                resource_type="sprite",
-                manifest_entry=resource.manifest_field,
-                workaround=(
-                    "Restore the declared GameMaker sprite .yy metadata inside "
-                    "the project root or remove the stale YYP declaration."
-                ),
-            )
-        self._safe_log(message)
 
     def _sprite_res_path(self, subfolder: str, sprite_name: str) -> str:
         """Build a res://sprites/... path, avoiding double slashes."""
@@ -361,6 +309,8 @@ class SpriteConverter(BaseConverter):
                 resolved_yy is not None
                 and self._source_has_resource_kind(
                     resolved_yy,
+                    "sprites",
+                    resource_type="sprite",
                     rejected_path=yy_path,
                     owner_source_path=self._sprite_owner_yy_paths.get(
                         sprite_name,
@@ -376,29 +326,6 @@ class SpriteConverter(BaseConverter):
                     resolved_yy.source_path
                 )
         return yy_paths
-
-    def _source_has_resource_kind(
-        self,
-        resolved: ResolvedProjectSourcePath,
-        *,
-        rejected_path: str,
-        owner_source_path: StrPath,
-        resource: str,
-        field: str,
-    ) -> bool:
-        try:
-            validate_project_resource_source_path(resolved, "sprites")
-            return True
-        except ProjectSourcePathError as error:
-            self._report_source_path_rejection(
-                rejected_path,
-                error,
-                owner_source_path=owner_source_path,
-                resource=resource,
-                resource_type="sprite",
-                field=field,
-            )
-            return False
 
     def _sprite_output_stem(self, sprite_name: str) -> str:
         return generated_resource_stem(sprite_name) + self._sprite_path_suffixes.get(sprite_name, "")
@@ -543,6 +470,8 @@ class SpriteConverter(BaseConverter):
         )
         if resolved_yy is None or not self._source_has_resource_kind(
             resolved_yy,
+            "sprites",
+            resource_type="sprite",
             rejected_path=candidate,
             owner_source_path=owner_yy,
             resource=sprite_name,
@@ -1461,7 +1390,7 @@ class SpriteConverter(BaseConverter):
             for sprite_name in sorted(unavailable_sprite_names):
                 resource = self._yyp_declared_sprites.get(
                     sprite_name,
-                    _DeclaredSpriteResource(
+                    DeclaredResource(
                         name=sprite_name,
                         source_path=None,
                         owner_source_path=None,
@@ -1477,8 +1406,8 @@ class SpriteConverter(BaseConverter):
                         f"{resource.source_path!r}"
                     )
                 )
-                self._report_unavailable_declared_sprite(
-                    resource,
+                self._report_unavailable_resource(
+                    "sprite", resource,
                     reason=reason,
                 )
                 self._resource_skipped(sprite_name)

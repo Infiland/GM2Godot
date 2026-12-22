@@ -11,11 +11,7 @@ from src.conversion.json_fields import (
     required_object,
     required_string,
 )
-from src.conversion.json_values import JsonObject, JsonPath
-
-
-def _empty_json_object() -> JsonObject:
-    return {}
+from src.conversion.json_values import JsonObject, JsonPath, empty_json_object
 
 
 @dataclass(frozen=True)
@@ -23,7 +19,7 @@ class PathMetadataPoint:
     x: int | float
     y: int | float
     speed: int | float = 100.0
-    raw_data: JsonObject = field(default_factory=_empty_json_object)
+    raw_data: JsonObject = field(default_factory=empty_json_object)
 
 
 @dataclass(frozen=True)
@@ -33,7 +29,7 @@ class GameMakerPathMetadata:
     precision: int | float = 4.0
     points: tuple[PathMetadataPoint, ...] = ()
     parent_path: str = ""
-    raw_data: JsonObject = field(default_factory=_empty_json_object)
+    raw_data: JsonObject = field(default_factory=empty_json_object)
 
 
 def _number_or_default(

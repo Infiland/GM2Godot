@@ -35,18 +35,16 @@ from src.conversion.gamemaker_json import decode_gamemaker_json, read_gamemaker_
 from src.conversion.generated_paths import (
     generated_flat_resource_path,
     generated_resource_stem,
-    generated_subfolder_path,
 )
+from src.conversion.manifest_resources import grouped_declarations
 from src.conversion.project_manifest import (
     GameMakerProjectManifest,
-    ProjectManifestDiagnostic,
     load_gamemaker_project_manifest,
 )
 from src.conversion.project_source_paths import (
     ProjectSourcePathError,
     ResolvedProjectSourcePath,
     resolve_project_filesystem_source_path,
-    validate_project_resource_source_path,
 )
 from src.conversion.type_defs import (
     ConversionRunning,
@@ -68,14 +66,6 @@ class FontData(TypedDict):
     AntiAlias: int
     includeTTF: bool
     TTFName: str
-
-
-@dataclass(frozen=True)
-class _DeclaredFontResource:
-    name: str
-    source_path: str | None
-    owner_source_path: str | None
-    manifest_field: str | None
 
 
 @dataclass(frozen=True)
@@ -267,81 +257,6 @@ class FontConverter(BaseConverter):
             skipped_keys=(),
         )
 
-    def _declared_font_resources(
-        self,
-        manifest: GameMakerProjectManifest,
-    ) -> tuple[tuple[_DeclaredFontResource, ...], ...]:
-        """Return ordered logical YYP fonts, including rejected declarations."""
-        declared_by_name: dict[str, list[_DeclaredFontResource]] = {}
-        seen_declarations: set[tuple[str, str | None]] = set()
-
-        def add(resource: _DeclaredFontResource) -> None:
-            declaration_key = (resource.name, resource.source_path)
-            if not resource.name or declaration_key in seen_declarations:
-                return
-            seen_declarations.add(declaration_key)
-            declared_by_name.setdefault(resource.name, []).append(resource)
-
-        for resource in manifest.resources:
-            if resource.kind.casefold() != "fonts":
-                continue
-            source_path = resource.path.casefold()
-            if not source_path.endswith(".yy") or source_path.endswith(".old.yy"):
-                continue
-            manifest_field = (
-                f"{resource.source.field_path}.id.path"
-                if resource.source is not None and resource.source.field_path
-                else "resources[].id.path"
-            )
-            add(
-                _DeclaredFontResource(
-                    name=resource.name,
-                    source_path=resource.path,
-                    owner_source_path=manifest.yyp_path,
-                    manifest_field=manifest_field,
-                )
-            )
-
-        for diagnostic in manifest.diagnostics:
-            if (
-                diagnostic.code != "GM2GD-SOURCE-PATH-REJECTED"
-                or not diagnostic.resource
-                or not self._manifest_diagnostic_is_font(diagnostic)
-            ):
-                continue
-            add(
-                _DeclaredFontResource(
-                    name=diagnostic.resource,
-                    source_path=None,
-                    owner_source_path=(
-                        diagnostic.source.path
-                        if diagnostic.source is not None
-                        else manifest.yyp_path
-                    ),
-                    manifest_field=(
-                        diagnostic.source.field_path
-                        if diagnostic.source is not None
-                        else None
-                    ),
-                )
-            )
-
-        return tuple(tuple(resources) for resources in declared_by_name.values())
-
-    @staticmethod
-    def _manifest_diagnostic_is_font(
-        diagnostic: ProjectManifestDiagnostic,
-    ) -> bool:
-        resource_kind = diagnostic.resource_kind
-        resource_type = diagnostic.resource_type
-        return (
-            isinstance(resource_kind, str)
-            and resource_kind.casefold() == "fonts"
-        ) or (
-            isinstance(resource_type, str)
-            and resource_type.casefold() in {"font", "gmfont"}
-        )
-
     def _plan_manifest_fonts(
         self,
         manifest: GameMakerProjectManifest,
@@ -352,45 +267,16 @@ class FontConverter(BaseConverter):
         skipped_keys: list[str] = []
         seen_paths: set[str] = set()
 
-        for declarations in self._declared_font_resources(manifest):
+        for declarations in grouped_declarations(manifest, "font"):
             font_name = declarations[0].name
             selected_path: str | None = None
             duplicate_source = False
             unavailable_reason = "all of its manifest source paths are unavailable"
 
             for resource in declarations:
-                if resource.source_path is None:
-                    unavailable_reason = "its manifest source path was rejected"
-                    continue
-                resolved = self._resolve_project_source(
-                    resource.source_path,
-                    owner_source_path=resource.owner_source_path,
-                    resource=font_name,
-                    resource_type="font",
-                    field=resource.manifest_field,
-                )
+                resolved, unavailable_reason = self._resolve_declared_metadata("font", resource)
                 if resolved is None:
-                    unavailable_reason = "its manifest source path is unavailable"
                     continue
-                try:
-                    validate_project_resource_source_path(resolved, "fonts")
-                except ProjectSourcePathError as exc:
-                    self._report_source_path_rejection(
-                        resource.source_path,
-                        exc,
-                        owner_source_path=resource.owner_source_path,
-                        resource=font_name,
-                        resource_type="font",
-                        field=resource.manifest_field,
-                    )
-                    unavailable_reason = "its manifest source path was rejected"
-                    continue
-                if not os.path.isfile(resolved.filesystem_path):
-                    unavailable_reason = (
-                        f"metadata is missing at {resolved.source_path!r}"
-                    )
-                    continue
-
                 canonical_path = os.path.normcase(
                     os.path.realpath(resolved.filesystem_path)
                 )
@@ -409,8 +295,8 @@ class FontConverter(BaseConverter):
             requested_keys.append(font_name)
             if selected_path is None:
                 skipped_keys.append(font_name)
-                self._report_unavailable_declared_font(
-                    declarations[0],
+                self._report_unavailable_resource(
+                    "font", declarations[0],
                     reason=unavailable_reason,
                 )
             else:
@@ -421,34 +307,6 @@ class FontConverter(BaseConverter):
             available_fonts=tuple(available_fonts),
             skipped_keys=tuple(skipped_keys),
         )
-
-    def _report_unavailable_declared_font(
-        self,
-        resource: _DeclaredFontResource,
-        *,
-        reason: str,
-    ) -> None:
-        message = (
-            "Warning: Skipping manifest-declared GameMaker font "
-            f"{resource.name!r} because {reason}."
-        )
-        if self.diagnostics is not None:
-            self.diagnostics.add(
-                "warning",
-                "GM2GD-FONT-SOURCE-UNAVAILABLE",
-                message,
-                source_path=self._diagnostic_source_path(
-                    resource.owner_source_path
-                ),
-                resource=resource.name,
-                resource_type="font",
-                manifest_entry=resource.manifest_field,
-                workaround=(
-                    "Restore the declared GameMaker font .yy metadata inside "
-                    "the project root or remove the stale YYP declaration."
-                ),
-            )
-        self._safe_log(message)
 
     def _find_disk_font_files(self) -> list[str]:
         """Discover fonts on disk when the project has no YYP manifest."""
@@ -462,105 +320,15 @@ class FontConverter(BaseConverter):
             return []
 
         font_files: list[str] = []
-        pending_directories = [
-            (font_folder.filesystem_path, font_folder.source_path)
-        ]
-        visited_directories: set[str] = set()
-        while pending_directories:
-            directory_path, directory_source_path = pending_directories.pop()
-            canonical_directory = os.path.normcase(os.path.realpath(directory_path))
-            if canonical_directory in visited_directories:
-                continue
-            visited_directories.add(canonical_directory)
-
+        for directory, children in self._resource_directories(font_folder, "font"):
             try:
-                entries = sorted(
-                    os.scandir(directory_path),
-                    key=lambda entry: entry.name,
-                )
+                entries = sorted(os.scandir(directory.filesystem_path), key=lambda entry: entry.name)
             except OSError:
                 continue
-
-            child_directories: list[tuple[str, str]] = []
             for entry in entries:
-                filename = entry.name
-                lower_filename = filename.casefold()
-                is_font_yy = (
-                    lower_filename.endswith('.yy')
-                    and not lower_filename.endswith('.old.yy')
-                )
-                try:
-                    is_unlinked_directory = entry.is_dir(
-                        follow_symlinks=False
-                    )
-                    is_symlink = entry.is_symlink()
-                except OSError:
-                    continue
-
-                # Bundled font sidecars are validated against their owning .yy
-                # when referenced. They are not discovery inputs by themselves.
-                if (
-                    is_symlink
-                    and not is_font_yy
-                    and lower_filename.endswith(FONT_EXTENSIONS)
-                ):
-                    continue
-                if not is_unlinked_directory and not is_symlink and not is_font_yy:
-                    continue
-
-                resolved_entry = self._resolve_discovered_project_source(
-                    entry.path,
-                    owner_source_path=directory_source_path,
-                    resource=(
-                        os.path.splitext(filename)[0]
-                        if is_font_yy
-                        else filename
-                    ),
-                    resource_type="font",
-                    field=(
-                        "discovered font .yy"
-                        if is_font_yy
-                        else "discovered font directory"
-                    ),
-                )
-                if resolved_entry is None:
-                    continue
-
-                # Resolve containment before following a possible directory
-                # symlink to classify the canonical target.
-                if os.path.isdir(resolved_entry.filesystem_path):
-                    if is_font_yy:
-                        continue
-                    if not is_symlink:
-                        child_directories.append(
-                            (
-                                resolved_entry.filesystem_path,
-                                resolved_entry.source_path,
-                            )
-                        )
-                    continue
-
-                if not is_font_yy:
-                    continue
-                if os.path.isfile(resolved_entry.filesystem_path):
-                    try:
-                        validate_project_resource_source_path(
-                            resolved_entry,
-                            "fonts",
-                        )
-                    except ProjectSourcePathError as exc:
-                        self._report_source_path_rejection(
-                            entry.path,
-                            exc,
-                            owner_source_path=directory_source_path,
-                            resource=os.path.splitext(filename)[0],
-                            resource_type="font",
-                            field="discovered font .yy",
-                        )
-                        continue
-                    font_files.append(resolved_entry.filesystem_path)
-
-            pending_directories.extend(reversed(child_directories))
+                path = self._disk_metadata_file(entry, directory, children, "font", sidecar_extensions=FONT_EXTENSIONS)
+                if path is not None:
+                    font_files.append(path)
         return font_files
 
     def _parse_font_yy(self, yy_path: str) -> FontData | None:
@@ -618,15 +386,7 @@ class FontConverter(BaseConverter):
                 document.value,
                 source_context=resolved.filesystem_path,
             )
-            parent_path = metadata.parent_path
-            if parent_path.startswith('folders/'):
-                parent_path = parent_path[len('folders/'):]
-            if parent_path.endswith('.yy'):
-                parent_path = parent_path[:-len('.yy')]
-            parts = parent_path.split('/')
-            if len(parts) <= 1:
-                return ""
-            return generated_subfolder_path('/'.join(parts[1:]))
+            return self._parent_subfolder(metadata.parent_path)
         except (KeyError, TypeError, AttributeError):
             return ""
 
@@ -660,17 +420,11 @@ class FontConverter(BaseConverter):
         )
         if resolved_yy is None:
             return False
-        try:
-            validate_project_resource_source_path(resolved_yy, "fonts")
-        except ProjectSourcePathError as exc:
-            self._report_source_path_rejection(
-                yy_path,
-                exc,
-                owner_source_path=os.path.dirname(yy_path),
-                resource=discovered_name,
-                resource_type="font",
-                field="font .yy",
-            )
+        if not self._source_has_resource_kind(
+            resolved_yy, "fonts", resource_type="font",
+            rejected_path=yy_path, owner_source_path=os.path.dirname(yy_path),
+            resource=discovered_name, field="font .yy",
+        ):
             return False
 
         font_data = self._parse_font_yy(resolved_yy.filesystem_path)

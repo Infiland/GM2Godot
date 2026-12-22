@@ -1,11 +1,10 @@
-# pyright: reportUnusedFunction=false, reportUnusedClass=false
 from __future__ import annotations
 
 import json
 import re
-from typing import Iterable, TypeGuard
+from typing import Iterable, TypeAlias, TypeGuard
 
-from .asset_lowering import asset_argument_indices, first_argument_is_script_asset
+from .asset_lowering import AssetLoweringDomain, asset_argument_indices
 from .constants import (
     ARITHMETIC_RUNTIME_FUNCTIONS,
     BINARY_PRECEDENCE,
@@ -50,7 +49,6 @@ from .expression_models import (
     Index as _Index,
     Literal as _Literal,
     Member,
-    Member as _Member,
     Name as _Name,
     NameOf as _NameOf,
     NewCall as _NewCall,
@@ -62,6 +60,7 @@ from .expression_models import (
     Ternary as _Ternary,
     Unary as _Unary,
 )
+from .expression_walk import expression_children
 from .extension_functions import (
     diagnostic_for_unmapped_extension_function,
     validate_extension_mapping_arity,
@@ -69,6 +68,7 @@ from .extension_functions import (
 from .gml_api_manifest import diagnostic_for_unimplemented_gml_api
 from .gml_function_dispatch import (
     GMLFunctionDescriptor,
+    GMLFunctionLoweringKind,
     get_gml_function_descriptor,
     validate_gml_function_arity,
 )
@@ -76,7 +76,6 @@ from .lexical_api import is_plain_identifier, sanitize_gdscript_identifier
 from .shared_models import (
     GMLTranspileError,
     ScopeContext,
-    ScopeContext as _ScopeContext,
 )
 from .utils import (
     int64_literal_source as _int64_literal_source,
@@ -137,76 +136,65 @@ _COLLISION_SELECTOR_ARG_INDICES: dict[str, frozenset[int]] = {
 def _prefix_multiline(text: str, prefix: str) -> str:
     return "\n".join(f"{prefix}{line}" if line else "" for line in text.split("\n"))
 
+
 def _emit_name(
     value: str,
     local_names: Iterable[str],
-    scope_context: _ScopeContext,
+    scope_context: ScopeContext,
     *,
     resolve_asset_names: bool = True,
 ) -> tuple[str, int]:
-    is_local = value in local_names
-    if not is_local and value == "self":
+    if value in local_names:
+        return sanitize_gdscript_identifier(value), PRIMARY_PRECEDENCE
+    if value == "self":
         return scope_context.self_expression, PRIMARY_PRECEDENCE
-    if not is_local and value == "other":
+    if value == "other":
         return scope_context.other_expression, PRIMARY_PRECEDENCE
-    if not is_local and value in GML_LITERAL_IDENTIFIERS:
+    if value in GML_LITERAL_IDENTIFIERS:
         return value, PRIMARY_PRECEDENCE
-    if (
-        not is_local
-        and scope_context.static_scope is not None
-        and value in scope_context.static_names
-    ):
+    if scope_context.static_scope is not None and value in scope_context.static_names:
+        return f"GMRuntime.gml_struct_get({scope_context.static_scope}, {json.dumps(value)})", POSTFIX_PRECEDENCE
+    if value in BUILTIN_ARRAY_VARIABLES:
+        return f"GMRuntime.gml_builtin_array({json.dumps(value)})", POSTFIX_PRECEDENCE
+    if value in BUILTIN_GLOBAL_VARIABLES:
+        return f"GMRuntime.gml_builtin_global({json.dumps(value)})", POSTFIX_PRECEDENCE
+    legacy_argument = _legacy_argument_replacement(value)
+    if legacy_argument is not None:
+        return legacy_argument, POSTFIX_PRECEDENCE
+    if value.startswith("audiogroup_") and is_plain_identifier(value):
+        return json.dumps(value), PRIMARY_PRECEDENCE
+    if value in scope_context.asset_names and is_plain_identifier(value):
+        if value in scope_context.global_names:
+            raise GMLTranspileError(
+                f"Unscoped identifier '{value}' collides with a global and asset name; "
+                f"use global.{value} for the global or asset_get_index({json.dumps(value)}) for the asset."
+            )
+        if resolve_asset_names:
+            return f"GMRuntime.gml_asset_get_index({json.dumps(value)})", POSTFIX_PRECEDENCE
+    if name_resolves_to_global(value, local_names, scope_context):
         return (
-            f"GMRuntime.gml_struct_get({scope_context.static_scope}, {json.dumps(value)})",
-            POSTFIX_PRECEDENCE,
-        )
-    if not is_local:
-        if value in BUILTIN_ARRAY_VARIABLES:
-            return f"GMRuntime.gml_builtin_array({json.dumps(value)})", POSTFIX_PRECEDENCE
-        if value in BUILTIN_GLOBAL_VARIABLES:
-            return f"GMRuntime.gml_builtin_global({json.dumps(value)})", POSTFIX_PRECEDENCE
-        legacy_argument = _legacy_argument_replacement(value)
-        if legacy_argument is not None:
-            return legacy_argument, POSTFIX_PRECEDENCE
-        if value.startswith("audiogroup_") and is_plain_identifier(value):
-            return json.dumps(value), PRIMARY_PRECEDENCE
-        if value in scope_context.asset_names and is_plain_identifier(value):
-            if value in scope_context.global_names:
-                raise GMLTranspileError(
-                    f"Unscoped identifier '{value}' collides with a global and asset name; "
-                    f"use global.{value} for the global or asset_get_index({json.dumps(value)}) for the asset."
-                )
-            if resolve_asset_names:
-                return f"GMRuntime.gml_asset_get_index({json.dumps(value)})", POSTFIX_PRECEDENCE
-        if _name_resolves_to_global(value, local_names, scope_context):
-            return (
-                "GMRuntime.gml_struct_get("
-                f"GMRuntime.gml_global_scope(), {json.dumps(value)})"
-            ), POSTFIX_PRECEDENCE
-        builtin_member = _emit_builtin_instance_name(value, scope_context)
-        if builtin_member is not None:
-            return builtin_member
-        if _is_gdscript_constant_identifier(value):
-            return value, PRIMARY_PRECEDENCE
-        if value in scope_context.direct_instance_names:
-            return sanitize_gdscript_identifier(value), PRIMARY_PRECEDENCE
-        if value in scope_context.dynamic_instance_names and is_plain_identifier(value):
-            return (
-                "GMRuntime.gml_variable_instance_get("
-                f"{scope_context.self_expression}, {json.dumps(value)})"
-            ), POSTFIX_PRECEDENCE
-        if scope_context.instance_target is not None and is_plain_identifier(value):
-            return (
-                "GMRuntime.gml_variable_instance_get("
-                f"{scope_context.instance_target}, {json.dumps(value)})"
-            ), POSTFIX_PRECEDENCE
-    value = sanitize_gdscript_identifier(value)
-    return value, PRIMARY_PRECEDENCE
+            "GMRuntime.gml_struct_get("
+            f"GMRuntime.gml_global_scope(), {json.dumps(value)})"
+        ), POSTFIX_PRECEDENCE
+    return _emit_instance_name(value, scope_context)
 
 
-def _emit_builtin_instance_name(value: str, scope_context: _ScopeContext) -> tuple[str, int] | None:
+def _emit_instance_name(value: str, scope: ScopeContext) -> tuple[str, int]:
+    builtin = _emit_builtin_instance_name(value, scope)
+    if builtin is not None:
+        return builtin
+    if _is_gdscript_constant_identifier(value):
+        return value, PRIMARY_PRECEDENCE
+    if value not in scope.direct_instance_names and is_plain_identifier(value):
+        instance = scope.self_expression if value in scope.dynamic_instance_names else scope.instance_target
+        if instance is not None:
+            return f"GMRuntime.gml_variable_instance_get({instance}, {json.dumps(value)})", POSTFIX_PRECEDENCE
+    return sanitize_gdscript_identifier(value), PRIMARY_PRECEDENCE
+
+
+def _emit_builtin_instance_name(value: str, scope_context: ScopeContext) -> tuple[str, int] | None:
     """Emit a bare built-in instance variable read inside an object's own code."""
-    if value not in BUILTIN_INSTANCE_VARIABLES or not _uses_direct_builtin_instance_members(scope_context):
+    if value not in BUILTIN_INSTANCE_VARIABLES or not uses_direct_builtin_instance_members(scope_context):
         return None
     if value in INSTANCE_NAME_REPLACEMENTS:
         return INSTANCE_NAME_REPLACEMENTS[value], POSTFIX_PRECEDENCE
@@ -228,21 +216,17 @@ def _is_gdscript_constant_identifier(value: str) -> bool:
     )
 
 
-def _uses_direct_builtin_instance_members(scope_context: _ScopeContext) -> bool:
+def uses_direct_builtin_instance_members(scope_context: ScopeContext) -> bool:
     return (
         scope_context.self_expression == "self"
         and scope_context.instance_target in {None, "self"}
     )
 
 
-def uses_direct_builtin_instance_members(scope_context: ScopeContext) -> bool:
-    return _uses_direct_builtin_instance_members(scope_context)
-
-
-def _name_resolves_to_global(
+def name_resolves_to_global(
     name: str,
     local_names: Iterable[str],
-    scope_context: _ScopeContext,
+    scope_context: ScopeContext,
 ) -> bool:
     if name in local_names or not is_plain_identifier(name):
         return False
@@ -257,14 +241,6 @@ def _name_resolves_to_global(
         and name not in BUILTIN_INSTANCE_VARIABLES
         and name not in GML_BUILTIN_CONSTANT_IDENTIFIERS
     )
-
-
-def name_resolves_to_global(
-    name: str,
-    local_names: Iterable[str],
-    scope_context: ScopeContext,
-) -> bool:
-    return _name_resolves_to_global(name, local_names, scope_context)
 
 
 def _legacy_argument_replacement(name: str) -> str | None:
@@ -292,7 +268,11 @@ def _is_alarm_array_access(
     )
 
 
-def _emit_literal(expr: _Literal | _StringLiteral | _NumberLiteral) -> str:
+def _emit_literal(expr: _Literal | _StringLiteral | _NumberLiteral | _EnumMember | _NameOf) -> str:
+    if isinstance(expr, _EnumMember):
+        return _int64_literal_source(expr.value)
+    if isinstance(expr, _NameOf):
+        return json.dumps(expr.value)
     if isinstance(expr, _NumberLiteral):
         return _number_literal_source(expr.value, expr.is_float_like)
     return expr.value
@@ -302,18 +282,14 @@ def _emit_expression(
     expr: _Expression,
     local_names: Iterable[str] | None = None,
     bind_function_literals: bool = True,
-    scope_context: _ScopeContext | None = None,
+    scope_context: ScopeContext | None = None,
 ) -> tuple[str, int]:
     local_names = _normalize_local_names(local_names)
     scope_context = _normalize_scope_context(scope_context)
-    if isinstance(expr, _Literal | _StringLiteral | _NumberLiteral):
+    if isinstance(expr, _Literal | _StringLiteral | _NumberLiteral | _EnumMember | _NameOf):
         return _emit_literal(expr), PRIMARY_PRECEDENCE
-    if isinstance(expr, _EnumMember):
-        return _int64_literal_source(expr.value), PRIMARY_PRECEDENCE
     if isinstance(expr, _TemplateStringLiteral):
         return _emit_template_string(expr, local_names, scope_context)
-    if isinstance(expr, _NameOf):
-        return json.dumps(expr.value), PRIMARY_PRECEDENCE
     if isinstance(expr, _Name):
         return _emit_name(expr.value, local_names, scope_context)
     if isinstance(expr, _Grouped):
@@ -322,30 +298,11 @@ def _emit_expression(
             PRIMARY_PRECEDENCE,
         )
     if isinstance(expr, _Unary):
-        if expr.operator == "!":
-            return (
-                f"not {_emit_truthy_expression(expr.operand, local_names, scope_context=scope_context)}",
-                UNARY_PRECEDENCE,
-            )
-        if expr.operator == "not":
-            return (
-                f"not {_emit_truthy_expression(expr.operand, local_names, scope_context=scope_context)}",
-                UNARY_PRECEDENCE,
-            )
-        if expr.operator == "~":
-            operand = _emit_expression(expr.operand, local_names, scope_context=scope_context)[0]
-            return f"GMRuntime.gml_bit_not({operand})", POSTFIX_PRECEDENCE
-        operand = _emit_child(
-            expr.operand,
-            UNARY_PRECEDENCE,
-            local_names=local_names,
-            scope_context=scope_context,
-        )
-        return f"{expr.operator}{operand}", UNARY_PRECEDENCE
+        return _emit_unary(expr, local_names, scope_context)
     if isinstance(expr, _Binary):
         return _emit_binary(expr, local_names, scope_context=scope_context)
     if isinstance(expr, _Ternary):
-        condition = _emit_truthy_expression(
+        condition = emit_gml_truthy_expression(
             expr.condition,
             local_names,
             scope_context=scope_context,
@@ -364,143 +321,119 @@ def _emit_expression(
         )
         return f"{true_expr} if {condition} else {false_expr}", TERNARY_PRECEDENCE
     if isinstance(expr, _Call):
-        builtin_call = _emit_builtin_call(expr, local_names, scope_context=scope_context)
-        if builtin_call is not None:
-            return builtin_call, POSTFIX_PRECEDENCE
-        args = ", ".join(
-            _emit_expression(arg, local_names, scope_context=scope_context)[0]
-            for arg in expr.args
-        )
-        if (
-            isinstance(expr.callee, _Name)
-            and expr.callee.value not in local_names
-            and expr.callee.value in scope_context.asset_names
-        ):
-            return (
-                "GMRuntime.gml_script_call("
-                f"GMRuntime.gml_asset_get_index({json.dumps(expr.callee.value)}), "
-                f"[{args}], {scope_context.self_expression}, {scope_context.other_expression})",
-                POSTFIX_PRECEDENCE,
-            )
-        if isinstance(expr.callee, _Name):
-            if (
-                expr.callee.value not in local_names
-                and scope_context.static_scope is not None
-                and expr.callee.value in scope_context.static_names
-            ):
-                callee = _emit_name(expr.callee.value, local_names, scope_context)[0]
-                return (
-                    "GMRuntime.gml_call_value("
-                    f"{callee}, [{args}], {scope_context.self_expression}, "
-                    f"{scope_context.other_expression}, {json.dumps(expr.callee.value)})",
-                    POSTFIX_PRECEDENCE,
-                )
-            if expr.callee.value not in local_names:
-                return (
-                    "GMRuntime.gml_call_named("
-                    f"{json.dumps(expr.callee.value)}, [{args}], "
-                    f"{scope_context.self_expression}, {scope_context.other_expression})",
-                    POSTFIX_PRECEDENCE,
-                )
-            callee = _emit_name(expr.callee.value, local_names, scope_context)[0]
-            return (
-                "GMRuntime.gml_call_value("
-                f"{callee}, [{args}], {scope_context.self_expression}, "
-                f"{scope_context.other_expression}, {json.dumps(expr.callee.value)})",
-                POSTFIX_PRECEDENCE,
-            )
-        return (
-            _emit_value_call(expr.callee, args, local_names, scope_context),
-            POSTFIX_PRECEDENCE,
-        )
+        builtin = _emit_builtin_call(expr, local_names, scope_context)
+        if builtin is not None:
+            return builtin, POSTFIX_PRECEDENCE
+        args = _emit_arguments(expr.args, local_names, scope_context)
+        return _emit_value_call(expr.callee, args, local_names, scope_context), POSTFIX_PRECEDENCE
     if isinstance(expr, _ArrayLiteral):
-        elements = ", ".join(
-            _emit_expression(element, local_names, scope_context=scope_context)[0]
-            for element in expr.elements
-        )
-        return f"[{elements}]", PRIMARY_PRECEDENCE
+        return f"[{_emit_arguments(expr.elements, local_names, scope_context)}]", PRIMARY_PRECEDENCE
     if isinstance(expr, _FunctionLiteral):
-        function_literal = _emit_function_literal(expr, local_names, scope_context=scope_context)
-        if expr.static_scope_id is not None:
-            function_literal = (
-                "GMRuntime.gml_static_bind("
-                f"{function_literal}, {json.dumps(expr.static_scope_id)}, {json.dumps(expr.name or '')})"
-            )
-        if bind_function_literals:
-            if expr.is_constructor:
-                return (
-                    "GMRuntime.gml_receiver_constructor("
-                    f"{scope_context.self_expression}, {function_literal})",
-                    POSTFIX_PRECEDENCE,
-                )
-            return (
-                "GMRuntime.gml_receiver_method("
-                f"{scope_context.self_expression}, {function_literal})",
-                POSTFIX_PRECEDENCE,
-            )
-        return function_literal, PRIMARY_PRECEDENCE
+        return _emit_bound_function(expr, local_names, scope_context, bind_function_literals)
     if isinstance(expr, _NewCall):
-        constructor = _emit_expression(
-            expr.constructor,
-            local_names,
-            scope_context=scope_context,
-        )[0]
-        args = ", ".join(
-            _emit_expression(arg, local_names, scope_context=scope_context)[0]
-            for arg in expr.args
-        )
+        constructor = _emit_expression(expr.constructor, local_names, scope_context=scope_context)[0]
+        args = _emit_arguments(expr.args, local_names, scope_context)
         return (
-            f"GMRuntime.gml_new({constructor}, [{args}], "
-            f"{scope_context.self_expression}, {scope_context.other_expression})",
+            f"GMRuntime.gml_new({constructor}, [{args}], {scope_context.self_expression}, {scope_context.other_expression})",
             POSTFIX_PRECEDENCE,
         )
     if isinstance(expr, _StructLiteral):
         return _emit_struct_literal(expr, local_names, scope_context), POSTFIX_PRECEDENCE
-    if isinstance(expr, _Index):
-        if _is_alarm_array_access(expr, local_names):
-            index = _emit_expression(expr.index, local_names, scope_context=scope_context)[0]
-            return (
-                f"GMRuntime.gml_alarm_get({scope_context.self_expression}, {index})",
-                POSTFIX_PRECEDENCE,
-            )
-        target = _emit_expression(expr.target, local_names, scope_context=scope_context)[0]
-        index = _emit_expression(expr.index, local_names, scope_context=scope_context)[0]
-        return f"GMRuntime.gml_array_get({target}, {index})", POSTFIX_PRECEDENCE
-    if isinstance(expr, _StructAccess):
-        target = _emit_expression(expr.target, local_names, scope_context=scope_context)[0]
-        key = _emit_expression(expr.key, local_names, scope_context=scope_context)[0]
-        return f"GMRuntime.gml_struct_get({target}, {key})", POSTFIX_PRECEDENCE
-    if isinstance(expr, _DSMapAccess):
-        target = _emit_expression(expr.target, local_names, scope_context=scope_context)[0]
-        key = _emit_expression(expr.key, local_names, scope_context=scope_context)[0]
-        return f"GMRuntime.gml_ds_map_find_value({target}, {key})", POSTFIX_PRECEDENCE
-    if isinstance(expr, _DSListAccess):
-        target = _emit_expression(expr.target, local_names, scope_context=scope_context)[0]
-        index = _emit_expression(expr.index, local_names, scope_context=scope_context)[0]
-        return f"GMRuntime.gml_ds_list_find_value({target}, {index})", POSTFIX_PRECEDENCE
-    if isinstance(expr, _DSGridAccess):
-        target = _emit_expression(expr.target, local_names, scope_context=scope_context)[0]
-        x_index = _emit_expression(expr.x_index, local_names, scope_context=scope_context)[0]
-        y_index = _emit_expression(expr.y_index, local_names, scope_context=scope_context)[0]
-        return f"GMRuntime.gml_ds_grid_get({target}, {x_index}, {y_index})", POSTFIX_PRECEDENCE
-    if isinstance(expr, _ArrayRefAccess):
-        target = _emit_expression(expr.target, local_names, scope_context=scope_context)[0]
-        index = _emit_expression(expr.index, local_names, scope_context=scope_context)[0]
-        return f"GMRuntime.gml_array_get({target}, {index})", POSTFIX_PRECEDENCE
-    if _uses_direct_member_access(expr, scope_context=scope_context):
-        target = _emit_child(
-            expr.target,
-            POSTFIX_PRECEDENCE,
-            local_names=local_names,
-            scope_context=scope_context,
-        )
-        return f"{target}.{sanitize_gdscript_identifier(expr.member)}", POSTFIX_PRECEDENCE
-    target = _emit_instance_keyword_argument(
-        expr.target,
-        local_names,
-        scope_context=scope_context,
-    )
-    return f"GMRuntime.gml_selector_get({target}, {json.dumps(expr.member)})", POSTFIX_PRECEDENCE
+    return _emit_access(expr, local_names, scope_context), POSTFIX_PRECEDENCE
+
+
+def _emit_unary(expr: _Unary, local_names: Iterable[str], scope: ScopeContext) -> tuple[str, int]:
+    operators = [expr.operator]
+    operand = expr.operand
+    while isinstance(operand, _Unary):
+        operators.append(operand.operator)
+        operand = operand.operand
+    text, precedence = _emit_expression(operand, local_names, scope_context=scope)
+    boolean = _emits_boolean_result(operand)
+    for operator in reversed(operators):
+        if operator in ("!", "not"):
+            text = "not " + (text if boolean else _gml_bool_call(text))
+        elif operator == "~":
+            text = f"GMRuntime.gml_bit_not({text})"
+        else:
+            text = operator + (f"({text})" if precedence < UNARY_PRECEDENCE else text)
+        precedence = POSTFIX_PRECEDENCE if operator == "~" else UNARY_PRECEDENCE
+        boolean = operator in ("!", "not")
+    return text, precedence
+
+
+def _emit_arguments(args: Iterable[_Expression], local_names: Iterable[str], scope: ScopeContext) -> str:
+    return ", ".join([_emit_expression(arg, local_names, scope_context=scope)[0] for arg in args])
+
+
+def _emit_named_call(name: str, args: str, local_names: Iterable[str], scope: ScopeContext) -> str:
+    quoted = json.dumps(name)
+    arguments = f"[{args}], {scope.self_expression}, {scope.other_expression}"
+    if name not in local_names:
+        if name in scope.asset_names:
+            return f"GMRuntime.gml_script_call(GMRuntime.gml_asset_get_index({quoted}), {arguments})"
+        if scope.static_scope is None or name not in scope.static_names:
+            return f"GMRuntime.gml_call_named({quoted}, {arguments})"
+    callee = _emit_name(name, local_names, scope)[0]
+    return f"GMRuntime.gml_call_value({callee}, {arguments}, {quoted})"
+
+
+def _emit_bound_function(
+    expr: _FunctionLiteral, local_names: Iterable[str], scope: ScopeContext, bind: bool,
+) -> tuple[str, int]:
+    literal = _emit_function_literal(expr, local_names, scope_context=scope)
+    if expr.static_scope_id is not None:
+        literal = f"GMRuntime.gml_static_bind({literal}, {json.dumps(expr.static_scope_id)}, {json.dumps(expr.name or '')})"
+    if not bind:
+        return literal, PRIMARY_PRECEDENCE
+    receiver = "gml_receiver_constructor" if expr.is_constructor else "gml_receiver_method"
+    return f"GMRuntime.{receiver}({scope.self_expression}, {literal})", POSTFIX_PRECEDENCE
+
+
+_Access: TypeAlias = _Index | _ArrayRefAccess | _StructAccess | _DSMapAccess | _DSListAccess | _DSGridAccess | Member
+
+
+def _emit_access(expr: _Access, local_names: Iterable[str], scope: ScopeContext) -> str:
+    """Apply selectors inside out without recursing once per field or subscript."""
+    chain = [expr]
+    while isinstance(expr.target, _Access):
+        expr = expr.target
+        chain.append(expr)
+    if isinstance(expr, Member):
+        if uses_direct_member_access(expr, scope):
+            chain.pop()
+            base = _emit_child(expr.target, POSTFIX_PRECEDENCE, local_names=local_names, scope_context=scope)
+            target = f"{base}.{sanitize_gdscript_identifier(expr.member)}"
+        else:
+            target = emit_instance_keyword_argument(expr.target, local_names, scope)
+    elif _is_alarm_array_access(expr, local_names):
+        chain.pop()
+        index = _emit_expression(expr.index, local_names, scope_context=scope)[0]
+        target = f"GMRuntime.gml_alarm_get({scope.self_expression}, {index})"
+    else:
+        target = _emit_expression(expr.target, local_names, scope_context=scope)[0]
+    for access in reversed(chain):
+        if isinstance(access, Member):
+            target = f"GMRuntime.gml_selector_get({target}, {json.dumps(access.member)})"
+        else:
+            helper, args = _access_arguments(access)
+            values = _emit_arguments(args, local_names, scope)
+            target = f"GMRuntime.{helper}({target}, {values})"
+    return target
+
+
+def _access_arguments(
+    access: _Index | _ArrayRefAccess | _StructAccess | _DSMapAccess | _DSListAccess | _DSGridAccess,
+) -> tuple[str, tuple[_Expression, ...]]:
+    if isinstance(access, _Index | _ArrayRefAccess):
+        return "gml_array_get", (access.index,)
+    if isinstance(access, _StructAccess):
+        return "gml_struct_get", (access.key,)
+    if isinstance(access, _DSMapAccess):
+        return "gml_ds_map_find_value", (access.key,)
+    if isinstance(access, _DSListAccess):
+        return "gml_ds_list_find_value", (access.index,)
+    return "gml_ds_grid_get", (access.x_index, access.y_index)
 
 
 def emit_gml_expression(
@@ -521,7 +454,7 @@ def emit_gml_expression(
 def _emit_template_string(
     expr: _TemplateStringLiteral,
     local_names: Iterable[str],
-    scope_context: _ScopeContext,
+    scope_context: ScopeContext,
 ) -> tuple[str, int]:
     emitted_parts: list[str] = []
     for part in expr.parts:
@@ -557,9 +490,9 @@ def _emit_template_string(
     )
 
 
-def _uses_direct_member_access(
-    expr: _Member,
-    scope_context: _ScopeContext | None = None,
+def uses_direct_member_access(
+    expr: Member,
+    scope_context: ScopeContext | None = None,
 ) -> bool:
     scope_context = _normalize_scope_context(scope_context)
     if not isinstance(expr.target, _Name):
@@ -577,27 +510,22 @@ def _uses_direct_member_access(
     return expr.target.value in DIRECT_MEMBER_TARGETS
 
 
-def uses_direct_member_access(
-    expr: Member,
-    scope_context: ScopeContext | None = None,
-) -> bool:
-    return _uses_direct_member_access(expr, scope_context=scope_context)
-
-
 def _emit_value_call(
     callee_expr: _Expression,
     args: str,
     local_names: Iterable[str],
-    scope_context: _ScopeContext,
+    scope_context: ScopeContext,
 ) -> str:
     """A call of the value an expression produces: inst.method(args), f()(args)."""
-    if isinstance(callee_expr, _Member) and not _uses_direct_member_access(
+    if isinstance(callee_expr, _Name):
+        return _emit_named_call(callee_expr.value, args, local_names, scope_context)
+    if isinstance(callee_expr, Member) and not uses_direct_member_access(
         callee_expr,
         scope_context=scope_context,
     ):
         # A method that is not bound to a struct runs with the struct it is
         # called through as self.
-        member_target = _emit_instance_keyword_argument(
+        member_target = emit_instance_keyword_argument(
             callee_expr.target,
             local_names,
             scope_context=scope_context,
@@ -622,7 +550,7 @@ def _emit_value_call(
 def _emit_function_literal(
     expr: _FunctionLiteral,
     local_names: Iterable[str],
-    scope_context: _ScopeContext | None = None,
+    scope_context: ScopeContext | None = None,
 ) -> str:
     scope_context = _normalize_scope_context(scope_context)
     name = f" {sanitize_gdscript_identifier(expr.name)}" if expr.name is not None else ""
@@ -643,8 +571,8 @@ def _emit_function_literal(
         function_other_expression = "_gml_method_other"
     parameters = ", ".join(emitted_parameters)
     # A function's instance variables are its receiver's (see
-    # _ScopeContext): the members of the script it is declared in are not.
-    function_scope_context = _ScopeContext(
+    # ScopeContext): the members of the script it is declared in are not.
+    function_scope_context = ScopeContext(
         self_expression=function_self_expression,
         other_expression=function_other_expression,
         instance_target=function_self_expression,
@@ -725,7 +653,7 @@ def _can_emit_single_line_function_literal(body_lines: list[str]) -> bool:
 def _emit_struct_literal(
     expr: _StructLiteral,
     local_names: Iterable[str],
-    scope_context: _ScopeContext,
+    scope_context: ScopeContext,
 ) -> str:
     # A struct literal may repeat a variable name: every value is evaluated
     # in order and the last one wins. A GDScript dictionary literal cannot
@@ -749,7 +677,7 @@ def _emit_struct_field(
     field_name: str,
     field_value: _Expression,
     local_names: Iterable[str],
-    scope_context: _ScopeContext | None = None,
+    scope_context: ScopeContext | None = None,
 ) -> str:
     unwrapped_value = _unwrap_grouped_expression(field_value)
     bind_function_literal = not isinstance(unwrapped_value, _FunctionLiteral)
@@ -774,7 +702,7 @@ def _emit_struct_field(
 def _emit_function_parameter_default_lines(
     parameters: Iterable[_FunctionParameter],
     local_names: Iterable[str],
-    scope_context: _ScopeContext | None = None,
+    scope_context: ScopeContext | None = None,
 ) -> list[str]:
     default_lines: list[str] = []
     for parameter in parameters:
@@ -797,7 +725,7 @@ def _emit_function_parameter_default_lines(
 def _emit_builtin_call(
     expr: _Call,
     local_names: Iterable[str],
-    scope_context: _ScopeContext | None = None,
+    scope_context: ScopeContext | None = None,
 ) -> str | None:
     scope_context = _normalize_scope_context(scope_context)
     if not isinstance(expr.callee, _Name):
@@ -817,10 +745,7 @@ def _emit_builtin_call(
         arity_diagnostic = validate_extension_mapping_arity(extension_mapping, len(expr.args))
         if arity_diagnostic is not None:
             raise GMLTranspileError(arity_diagnostic)
-        emitted_args = ", ".join(
-            _emit_expression(arg, local_names, scope_context=scope_context)[0]
-            for arg in expr.args
-        )
+        emitted_args = _emit_arguments(expr.args, local_names, scope_context)
         return f"{extension_mapping.target}({emitted_args})"
 
     extension_function = scope_context.extension_functions.get(expr.callee.value)
@@ -833,10 +758,7 @@ def _emit_builtin_call(
         )
 
     if expr.callee.value.startswith("AdMob_"):
-        emitted_args = ", ".join(
-            _emit_expression(arg, local_names, scope_context=scope_context)[0]
-            for arg in expr.args
-        )
+        emitted_args = _emit_arguments(expr.args, local_names, scope_context)
         return (
             "GMRuntime.gml_admob_extension_call("
             f"{json.dumps(expr.callee.value)}, [{emitted_args}])"
@@ -863,13 +785,10 @@ def _emit_unsupported_call(
     expr: _Call,
     reason: str,
     local_names: Iterable[str],
-    scope_context: _ScopeContext,
+    scope_context: ScopeContext,
 ) -> str:
     assert isinstance(expr.callee, _Name)
-    emitted_args = ", ".join(
-        _emit_expression(arg, local_names, scope_context=scope_context)[0]
-        for arg in expr.args
-    )
+    emitted_args = _emit_arguments(expr.args, local_names, scope_context)
     return (
         f"GMRuntime.{UNSUPPORTED_CALL_RUNTIME_FUNCTION}("
         f"{json.dumps(expr.callee.value)}, {json.dumps(reason)}, [{emitted_args}])"
@@ -880,7 +799,7 @@ def _emit_descriptor_call(
     descriptor: GMLFunctionDescriptor,
     args: tuple[_Expression, ...],
     local_names: Iterable[str],
-    scope_context: _ScopeContext,
+    scope_context: ScopeContext,
 ) -> str:
     arity_diagnostic = validate_gml_function_arity(descriptor, len(args))
     if arity_diagnostic is not None:
@@ -919,209 +838,94 @@ def _emit_descriptor_call(
             )[0]
         return f"GMRuntime.{descriptor.lowering_target}({scope}, {function_value})"
 
-    if descriptor.lowering_kind == "with_targets":
-        target = _emit_instance_keyword_argument(
-            args[0],
-            local_names,
-            scope_context=scope_context,
-        )
-        return f"GMRuntime.{descriptor.lowering_target}({target})"
-
-    if descriptor.lowering_kind == "print":
-        emitted_args = [
-            _emit_expression(arg, local_names, scope_context=scope_context)[0]
-            for arg in args
-        ]
-        values = ", ".join(emitted_args[1:])
-        return f"GMRuntime.{descriptor.lowering_target}({emitted_args[0]}, [{values}])"
-
-    if descriptor.lowering_kind == "runtime_method_call":
-        emitted_args = [
-            _emit_expression(arg, local_names, scope_context=scope_context)[0]
-            for arg in args
-        ]
-        optional_defaults = ["null", "0", "null"]
-        while len(emitted_args) < 4:
-            emitted_args.append(optional_defaults[len(emitted_args) - 1])
-        emitted_args.extend(
-            [scope_context.self_expression, scope_context.other_expression]
-        )
-        return f"GMRuntime.{descriptor.lowering_target}({', '.join(emitted_args)})"
-
-    if descriptor.lowering_kind == "runtime_call_scope":
-        emitted_args = [
-            _emit_expression(arg, local_names, scope_context=scope_context)[0]
-            for arg in args
-        ]
-        if descriptor.name == "array_reduce" and len(emitted_args) == 2:
-            emitted_args.append("null")
-        emitted_args.extend(
-            [scope_context.self_expression, scope_context.other_expression]
-        )
-        return f"GMRuntime.{descriptor.lowering_target}({', '.join(emitted_args)})"
-
-    if descriptor.lowering_kind == "runtime_array_sort":
-        emitted_args = [
-            _emit_expression(arg, local_names, scope_context=scope_context)[0]
-            for arg in args
-        ]
-        emitted_args.extend(
-            [scope_context.self_expression, scope_context.other_expression]
-        )
-        return f"GMRuntime.{descriptor.lowering_target}({', '.join(emitted_args)})"
-
-    if descriptor.lowering_kind == "runtime_array_foreach":
-        emitted_args = [
-            _emit_expression(arg, local_names, scope_context=scope_context)[0]
-            for arg in args
-        ]
-        if len(emitted_args) == 2:
-            emitted_args.append("0")
-        if len(emitted_args) == 3:
-            emitted_args.append("null")
-        emitted_args.extend(
-            [scope_context.self_expression, scope_context.other_expression]
-        )
-        return f"GMRuntime.{descriptor.lowering_target}({', '.join(emitted_args)})"
-
-    if descriptor.lowering_kind == "runtime_instance_keyword_first_arg":
-        first_arg = _emit_instance_keyword_argument(
-            args[0],
-            local_names,
-            scope_context=scope_context,
-        )
-        remaining_args = [
-            _emit_expression(arg, local_names, scope_context=scope_context)[0]
-            for arg in args[1:]
-        ]
-        emitted_args = ", ".join([first_arg, *remaining_args])
-        return f"GMRuntime.{descriptor.lowering_target}({emitted_args})"
-
-    if descriptor.lowering_kind in {
-        "runtime_audio_api",
-        "runtime_append_self",
-        "runtime_collision_api",
-        "runtime_draw_api",
-        "runtime_instance_api",
-        "runtime_motion_api",
-        "runtime_layer_api",
-        "runtime_path_api",
-        "runtime_path_asset_api",
-        "runtime_prepend_self",
-        "runtime_room_api",
-        "runtime_sequence_api",
-        "runtime_self_default",
-        "runtime_time_api",
-    }:
-        emitted_args = _emit_instance_api_args(
-            descriptor,
-            args,
-            local_names,
-            scope_context=scope_context,
-        )
-        if descriptor.lowering_kind == "runtime_audio_api":
-            emitted_args = _emit_audio_api_args(
-                descriptor,
-                args,
-                local_names,
-                scope_context=scope_context,
-            )
-        if descriptor.lowering_kind in ("runtime_collision_api", "runtime_prepend_self"):
-            emitted_args.insert(0, scope_context.self_expression)
-        if descriptor.lowering_kind == "runtime_draw_api":
-            emitted_args = _emit_draw_api_args(
-                descriptor,
-                args,
-                local_names,
-                scope_context=scope_context,
-            )
-        if descriptor.lowering_kind == "runtime_room_api":
-            emitted_args = _emit_room_api_args(
-                descriptor,
-                args,
-                local_names,
-                scope_context=scope_context,
-            )
-        if descriptor.lowering_kind == "runtime_layer_api":
-            emitted_args = _emit_layer_api_args(
-                descriptor,
-                args,
-                local_names,
-                scope_context=scope_context,
-            )
-        if descriptor.lowering_kind == "runtime_sequence_api":
-            emitted_args = _emit_sequence_api_args(
-                descriptor,
-                args,
-                local_names,
-                scope_context=scope_context,
-            )
-            if descriptor.name == "timeline_step" and not emitted_args:
-                emitted_args.append(scope_context.self_expression)
-        if descriptor.lowering_kind == "runtime_time_api":
-            emitted_args.insert(0, scope_context.self_expression)
-        if descriptor.lowering_kind == "runtime_motion_api":
-            emitted_args.insert(0, scope_context.self_expression)
-        if descriptor.lowering_kind == "runtime_path_api":
-            emitted_args.insert(0, scope_context.self_expression)
-        if descriptor.lowering_kind == "runtime_append_self":
-            # After the required arguments, before any optional ones.
-            emitted_args.insert(descriptor.min_args, scope_context.self_expression)
-        if descriptor.lowering_kind == "runtime_self_default" and not emitted_args:
-            emitted_args.append(scope_context.self_expression)
-        return f"GMRuntime.{descriptor.lowering_target}({', '.join(emitted_args)})"
-
-    if descriptor.lowering_kind == "runtime_variadic_1":
-        if first_argument_is_script_asset(descriptor.name):
-            emitted_first = _emit_asset_argument(args[0], local_names, scope_context=scope_context)
-        else:
-            emitted_first = _emit_expression(args[0], local_names, scope_context=scope_context)[0]
-        emitted_rest = ", ".join(
-            _emit_expression(arg, local_names, scope_context=scope_context)[0]
-            for arg in args[1:]
-        )
-        if descriptor.name == "script_execute":
-            return (
-                f"GMRuntime.{descriptor.lowering_target}("
-                f"{emitted_first}, [{emitted_rest}], "
-                f"{scope_context.self_expression}, {scope_context.other_expression})"
-            )
-        return f"GMRuntime.{descriptor.lowering_target}({emitted_first}, [{emitted_rest}])"
-
-    if descriptor.lowering_kind == "runtime_variadic_all":
-        emitted_args = ", ".join(
-            _emit_expression(arg, local_names, scope_context=scope_context)[0]
-            for arg in args
-        )
-        return f"GMRuntime.{descriptor.lowering_target}([{emitted_args}])"
-
-    if descriptor.lowering_kind == "runtime_platform_service_api":
-        emitted_args = ", ".join(
-            _emit_expression(arg, local_names, scope_context=scope_context)[0]
-            for arg in args
-        )
+    values = _emit_call_arguments(descriptor, args, local_names, scope_context)
+    kind = descriptor.lowering_kind
+    if kind == "runtime_platform_service_api":
         return (
-            f"GMRuntime.gml_platform_service_call("
-            f"{json.dumps(descriptor.lowering_target)}, "
-            f"{json.dumps(descriptor.name)}, "
-            f"[{emitted_args}]"
-            f")"
+            f"GMRuntime.gml_platform_service_call({json.dumps(descriptor.lowering_target)}, "
+            f"{json.dumps(descriptor.name)}, [{', '.join(values)}])"
         )
-
-    script_asset_indices = asset_argument_indices(descriptor.name, "script")
-    emitted_args = ", ".join(
-        _emit_asset_argument(arg, local_names, scope_context=scope_context)
-        if index in script_asset_indices
-        else _emit_expression(arg, local_names, scope_context=scope_context)[0]
-        for index, arg in enumerate(args)
-    )
-    return f"GMRuntime.{descriptor.lowering_target}({emitted_args})"
+    _apply_call_convention(descriptor, values, scope_context)
+    return f"GMRuntime.{descriptor.lowering_target}({', '.join(values)})"
 
 
-def _emit_instance_keyword_argument(
-    expr: _Expression,
+_ASSET_DOMAINS: dict[GMLFunctionLoweringKind, AssetLoweringDomain] = {
+    "runtime": "script",
+    "runtime_variadic_1": "script",
+    "runtime_audio_api": "audio",
+    "runtime_draw_api": "draw",
+    "runtime_room_api": "room",
+    "runtime_layer_api": "layer",
+    "runtime_sequence_api": "sequence_timeline",
+}
+
+
+def _emit_call_arguments(
+    descriptor: GMLFunctionDescriptor,
+    args: tuple[_Expression, ...],
     local_names: Iterable[str],
-    scope_context: _ScopeContext | None = None,
+    scope_context: ScopeContext,
+) -> list[str]:
+    """Choose each argument's conversion before emitting it once."""
+    kind = descriptor.lowering_kind
+    name = descriptor.name
+    domain = _ASSET_DOMAINS.get(kind)
+    assets: frozenset[int] = asset_argument_indices(name, domain) if domain else frozenset()
+    selectors: frozenset[int] = frozenset()
+    if kind in ("with_targets", "runtime_instance_keyword_first_arg"):
+        selectors = frozenset({0})
+    elif domain is None:
+        selectors = _INSTANCE_SELECTOR_ARG_INDICES.get(name, _COLLISION_SELECTOR_ARG_INDICES.get(name, frozenset()))
+        selectors = selectors.union(asset_argument_indices(name, "path"))
+
+    values: list[str] = []
+    for index, arg in enumerate(args):
+        if index in selectors:
+            values.append(emit_instance_keyword_argument(arg, local_names, scope_context))
+        elif index in assets and (asset := _asset_reference(arg, scope_context)) is not None:
+            # Resource APIs diagnose ambiguous globals. Script selectors prefer the asset.
+            if domain != "script":
+                _emit_expression(arg, local_names, scope_context=scope_context)
+            values.append(asset)
+        else:
+            values.append(_emit_expression(arg, local_names, scope_context=scope_context)[0])
+    return values
+
+
+def _apply_call_convention(
+    descriptor: GMLFunctionDescriptor, values: list[str], scope: ScopeContext,
+) -> None:
+    kind = descriptor.lowering_kind
+    if kind in ("print", "runtime_variadic_1"):
+        values[1:] = [f"[{', '.join(values[1:])}]"]
+        if descriptor.name == "script_execute":
+            values.extend((scope.self_expression, scope.other_expression))
+    elif kind == "runtime_variadic_all":
+        values[:] = [f"[{', '.join(values)}]"]
+    elif kind in ("runtime_method_call", "runtime_call_scope", "runtime_array_sort", "runtime_array_foreach"):
+        # Fill optional slots before the implicit self and other arguments.
+        if kind == "runtime_method_call":
+            values.extend(("null", "0", "null")[len(values) - 1:])
+        elif kind == "runtime_array_foreach":
+            values.extend(("0", "null")[len(values) - 2:])
+        elif descriptor.name == "array_reduce" and len(values) == 2:
+            values.append("null")
+        values.extend((scope.self_expression, scope.other_expression))
+    elif kind in (
+        "runtime_collision_api", "runtime_prepend_self", "runtime_time_api", "runtime_motion_api", "runtime_path_api",
+    ):
+        values.insert(0, scope.self_expression)
+    elif kind == "runtime_append_self":
+        # After the required arguments, before any optional ones.
+        values.insert(descriptor.min_args, scope.self_expression)
+    elif not values and (kind == "runtime_self_default" or descriptor.name == "timeline_step"):
+        values.append(scope.self_expression)
+
+
+def emit_instance_keyword_argument(
+    expr: GMLExpression,
+    local_names: Iterable[str],
+    scope_context: ScopeContext | None = None,
 ) -> str:
     scope_context = _normalize_scope_context(scope_context)
     legacy_keyword = _legacy_instance_keyword_value(expr)
@@ -1133,138 +937,15 @@ def _emit_instance_keyword_argument(
         return "GMRuntime.gml_instance_all()"
     if legacy_keyword == -4:
         return "GMRuntime.gml_instance_noone()"
-    unwrapped_expr = _unwrap_grouped_expression(expr)
-    if isinstance(unwrapped_expr, _Name) and unwrapped_expr.value in scope_context.asset_names:
-        return f"GMRuntime.gml_asset_get_index({json.dumps(unwrapped_expr.value)})"
-    return _emit_expression(expr, local_names, scope_context=scope_context)[0]
+    asset = _asset_reference(expr, scope_context)
+    return asset if asset is not None else _emit_expression(expr, local_names, scope_context=scope_context)[0]
 
 
-def emit_instance_keyword_argument(
-    expr: GMLExpression,
-    local_names: Iterable[str],
-    scope_context: ScopeContext | None = None,
-) -> str:
-    return _emit_instance_keyword_argument(expr, local_names, scope_context=scope_context)
-
-
-def _emit_instance_api_args(
-    descriptor: GMLFunctionDescriptor,
-    args: tuple[_Expression, ...],
-    local_names: Iterable[str],
-    scope_context: _ScopeContext,
-) -> list[str]:
-    selector_indices = _INSTANCE_SELECTOR_ARG_INDICES.get(descriptor.name)
-    if selector_indices is None:
-        selector_indices = _COLLISION_SELECTOR_ARG_INDICES.get(descriptor.name, frozenset())
-    asset_indices = asset_argument_indices(descriptor.name, "path")
-    emitted_args: list[str] = []
-    for index, arg in enumerate(args):
-        if index in selector_indices or index in asset_indices:
-            emitted_args.append(
-                _emit_instance_keyword_argument(
-                    arg,
-                    local_names,
-                    scope_context=scope_context,
-                )
-            )
-        else:
-            emitted_args.append(_emit_expression(arg, local_names, scope_context=scope_context)[0])
-    return emitted_args
-
-
-def _emit_draw_api_args(
-    descriptor: GMLFunctionDescriptor,
-    args: tuple[_Expression, ...],
-    local_names: Iterable[str],
-    scope_context: _ScopeContext,
-) -> list[str]:
-    asset_indices = asset_argument_indices(descriptor.name, "draw")
-    emitted_args: list[str] = []
-    for index, arg in enumerate(args):
-        if index in asset_indices:
-            emitted_args.append(_emit_asset_argument(arg, local_names, scope_context=scope_context))
-        else:
-            emitted_args.append(_emit_expression(arg, local_names, scope_context=scope_context)[0])
-    return emitted_args
-
-
-def _emit_audio_api_args(
-    descriptor: GMLFunctionDescriptor,
-    args: tuple[_Expression, ...],
-    local_names: Iterable[str],
-    scope_context: _ScopeContext,
-) -> list[str]:
-    asset_indices = asset_argument_indices(descriptor.name, "audio")
-    emitted_args: list[str] = []
-    for index, arg in enumerate(args):
-        if index in asset_indices:
-            emitted_args.append(_emit_asset_argument(arg, local_names, scope_context=scope_context))
-        else:
-            emitted_args.append(_emit_expression(arg, local_names, scope_context=scope_context)[0])
-    return emitted_args
-
-
-def _emit_room_api_args(
-    descriptor: GMLFunctionDescriptor,
-    args: tuple[_Expression, ...],
-    local_names: Iterable[str],
-    scope_context: _ScopeContext,
-) -> list[str]:
-    asset_indices = asset_argument_indices(descriptor.name, "room")
-    emitted_args: list[str] = []
-    for index, arg in enumerate(args):
-        if index in asset_indices:
-            emitted_args.append(_emit_asset_argument(arg, local_names, scope_context=scope_context))
-        else:
-            emitted_args.append(_emit_expression(arg, local_names, scope_context=scope_context)[0])
-    return emitted_args
-
-
-def _emit_layer_api_args(
-    descriptor: GMLFunctionDescriptor,
-    args: tuple[_Expression, ...],
-    local_names: Iterable[str],
-    scope_context: _ScopeContext,
-) -> list[str]:
-    asset_indices = asset_argument_indices(descriptor.name, "layer")
-    emitted_args: list[str] = []
-    for index, arg in enumerate(args):
-        if index in asset_indices:
-            emitted_args.append(
-                _emit_asset_argument(arg, local_names, scope_context=scope_context)
-            )
-        else:
-            emitted_args.append(
-                _emit_expression(arg, local_names, scope_context=scope_context)[0]
-            )
-    return emitted_args
-
-
-def _emit_sequence_api_args(
-    descriptor: GMLFunctionDescriptor,
-    args: tuple[_Expression, ...],
-    local_names: Iterable[str],
-    scope_context: _ScopeContext,
-) -> list[str]:
-    asset_indices = asset_argument_indices(descriptor.name, "sequence_timeline")
-    emitted_args: list[str] = []
-    for index, arg in enumerate(args):
-        if index in asset_indices:
-            emitted_args.append(_emit_asset_argument(arg, local_names, scope_context=scope_context))
-        else:
-            emitted_args.append(_emit_expression(arg, local_names, scope_context=scope_context)[0])
-    return emitted_args
-
-
-def _emit_asset_argument(
-    expr: _Expression,
-    local_names: Iterable[str],
-    scope_context: _ScopeContext,
-) -> str:
-    unwrapped_expr = _unwrap_grouped_expression(expr)
-    if isinstance(unwrapped_expr, _Name) and unwrapped_expr.value in scope_context.asset_names:
-        return f"GMRuntime.gml_asset_get_index({json.dumps(unwrapped_expr.value)})"
-    return _emit_expression(expr, local_names, scope_context=scope_context)[0]
+def _asset_reference(expr: _Expression, scope: ScopeContext) -> str | None:
+    ref = _unwrap_grouped_expression(expr)
+    if isinstance(ref, _Name) and ref.value in scope.asset_names:
+        return f"GMRuntime.gml_asset_get_index({json.dumps(ref.value)})"
+    return None
 
 
 def _legacy_instance_keyword_value(expr: _Expression) -> int | None:
@@ -1283,282 +964,71 @@ def _legacy_instance_keyword_value(expr: _Expression) -> int | None:
     return None
 
 
-def _emit_binary(
-    expr: _Binary,
-    local_names: Iterable[str],
-    scope_context: _ScopeContext | None = None,
-) -> tuple[str, int]:
-    scope_context = _normalize_scope_context(scope_context)
+_BINARY_HELPERS = {
+    **ARITHMETIC_RUNTIME_FUNCTIONS,
+    **BITWISE_RUNTIME_FUNCTIONS,
+    **COMPARISON_RUNTIME_FUNCTIONS,
+    "/": "gml_div",
+    "div": "gml_int_div",
+}
+
+
+def _emit_binary(expr: _Binary, local_names: Iterable[str], scope_context: ScopeContext) -> tuple[str, int]:
+    # A left-associative sequence can be arbitrarily long even with no nesting in the source.
+    chain = [expr]
+    while isinstance(expr.left, _Binary):
+        expr = expr.left
+        chain.append(expr)
+    result = _emit_expression(expr.left, local_names, scope_context=scope_context)
+    for operation in reversed(chain):
+        right = _emit_expression(operation.right, local_names, scope_context=scope_context)
+        result = _combine_binary(operation, result, right)
+    return result
+
+
+def _combine_binary(expr: _Binary, lhs: tuple[str, int], rhs: tuple[str, int]) -> tuple[str, int]:
+    left, left_precedence = lhs
+    right, right_precedence = rhs
     operator = OPERATOR_REPLACEMENTS.get(expr.operator, expr.operator)
-
-    if expr.operator in ("&&", "and", "||", "or"):
-        operator = "and" if expr.operator in ("&&", "and") else "or"
-        left = _emit_truthy_expression(expr.left, local_names, scope_context=scope_context)
-        right = _emit_truthy_expression(expr.right, local_names, scope_context=scope_context)
+    if expr.operator in ("&&", "and", "||", "or", "^^"):
+        if expr.operator == "^^":
+            operator = "!="
+        left = _truthy_text(expr.left, left)
+        right = _truthy_text(expr.right, right)
         return f"{left} {operator} {right}", BINARY_PRECEDENCE[expr.operator]
-
-    if expr.operator == "^^":
-        left = _emit_truthy_expression(expr.left, local_names, scope_context=scope_context)
-        right = _emit_truthy_expression(expr.right, local_names, scope_context=scope_context)
-        return f"{left} != {right}", BINARY_PRECEDENCE[expr.operator]
-
-    if expr.operator == "div":
-        left = _emit_expression(expr.left, local_names, scope_context=scope_context)[0]
-        right = _emit_expression(expr.right, local_names, scope_context=scope_context)[0]
-        return f"GMRuntime.gml_int_div({left}, {right})", POSTFIX_PRECEDENCE
-
     if expr.operator == "??":
-        left = _emit_expression(expr.left, local_names, scope_context=scope_context)[0]
-        right = _emit_child(
-            expr.right,
-            TERNARY_PRECEDENCE,
-            local_names=local_names,
-            scope_context=scope_context,
-        )
+        if right_precedence < TERNARY_PRECEDENCE:
+            right = f"({right})"
         return f"{left} if not GMRuntime.gml_is_nullish({left}) else {right}", TERNARY_PRECEDENCE
 
-    if expr.operator in ("=", "==", "!=") and (
-        _contains_gml_undefined(expr.left)
-        or _contains_gml_undefined(expr.right)
-        or _contains_gml_nan(expr.left)
-        or _contains_gml_nan(expr.right)
-        or _contains_gml_pointer(expr.left)
-        or _contains_gml_pointer(expr.right)
-        or _contains_gml_handle(expr.left)
-        or _contains_gml_handle(expr.right)
-        or _may_need_gml_reference_equality(expr.left)
-        or _may_need_gml_reference_equality(expr.right)
-    ):
-        left = _emit_expression(expr.left, local_names, scope_context=scope_context)[0]
-        right = _emit_expression(expr.right, local_names, scope_context=scope_context)[0]
+    helper = _BINARY_HELPERS.get(expr.operator)
+    if expr.operator in ("=", "==", "!=") and _needs_runtime_equality(expr):
         helper = "gml_ne" if expr.operator == "!=" else "gml_eq"
+    if helper is not None:
         return f"GMRuntime.{helper}({left}, {right})", POSTFIX_PRECEDENCE
 
-    if expr.operator == "/":
-        left = _emit_expression(expr.left, local_names, scope_context=scope_context)[0]
-        right = _emit_expression(expr.right, local_names, scope_context=scope_context)[0]
-        return f"GMRuntime.gml_div({left}, {right})", POSTFIX_PRECEDENCE
-
-    if expr.operator in COMPARISON_RUNTIME_FUNCTIONS:
-        left = _emit_expression(expr.left, local_names, scope_context=scope_context)[0]
-        right = _emit_expression(expr.right, local_names, scope_context=scope_context)[0]
-        return f"GMRuntime.{COMPARISON_RUNTIME_FUNCTIONS[expr.operator]}({left}, {right})", POSTFIX_PRECEDENCE
-
-    if expr.operator in ARITHMETIC_RUNTIME_FUNCTIONS:
-        left = _emit_expression(expr.left, local_names, scope_context=scope_context)[0]
-        right = _emit_expression(expr.right, local_names, scope_context=scope_context)[0]
-        return f"GMRuntime.{ARITHMETIC_RUNTIME_FUNCTIONS[expr.operator]}({left}, {right})", POSTFIX_PRECEDENCE
-
-    if expr.operator in BITWISE_RUNTIME_FUNCTIONS:
-        left = _emit_expression(expr.left, local_names, scope_context=scope_context)[0]
-        right = _emit_expression(expr.right, local_names, scope_context=scope_context)[0]
-        return f"GMRuntime.{BITWISE_RUNTIME_FUNCTIONS[expr.operator]}({left}, {right})", POSTFIX_PRECEDENCE
-
     precedence = BINARY_PRECEDENCE[expr.operator]
-    left = _emit_child(
-        expr.left,
-        precedence,
-        local_names=local_names,
-        scope_context=scope_context,
-    )
-    right = _emit_child(
-        expr.right,
-        precedence,
-        is_right_child=True,
-        parent_operator=expr.operator,
-        local_names=local_names,
-        scope_context=scope_context,
-    )
+    if left_precedence < precedence:
+        left = f"({left})"
+    if right_precedence < precedence or (right_precedence == precedence and expr.operator not in RIGHT_ASSOCIATIVE):
+        right = f"({right})"
     return f"{left} {operator} {right}", precedence
 
 
-def _contains_gml_undefined(expr: _Expression) -> bool:
-    if isinstance(expr, _Name):
-        return expr.value == "GMRuntime.gml_undefined()"
-    if isinstance(expr, _Grouped):
-        return _contains_gml_undefined(expr.expr)
-    if isinstance(expr, _Unary):
-        return _contains_gml_undefined(expr.operand)
-    if isinstance(expr, _Binary):
-        return _contains_gml_undefined(expr.left) or _contains_gml_undefined(expr.right)
-    if isinstance(expr, _Ternary):
-        return (
-            _contains_gml_undefined(expr.condition)
-            or _contains_gml_undefined(expr.true_expr)
-            or _contains_gml_undefined(expr.false_expr)
-        )
-    if isinstance(expr, _Call):
-        return _contains_gml_undefined(expr.callee) or any(
-            _contains_gml_undefined(arg) for arg in expr.args
-        )
-    if isinstance(expr, _ArrayLiteral):
-        return any(_contains_gml_undefined(element) for element in expr.elements)
-    if isinstance(expr, _FunctionLiteral):
-        return False
-    if isinstance(expr, _NewCall):
-        return _contains_gml_undefined(expr.constructor) or any(
-            _contains_gml_undefined(arg) for arg in expr.args
-        )
-    if isinstance(expr, _StructLiteral):
-        return any(_contains_gml_undefined(field_value) for _field_name, field_value in expr.fields)
-    if isinstance(expr, _Index):
-        return _contains_gml_undefined(expr.target) or _contains_gml_undefined(expr.index)
-    if isinstance(expr, (_StructAccess, _DSMapAccess)):
-        return _contains_gml_undefined(expr.target) or _contains_gml_undefined(expr.key)
-    if isinstance(expr, _DSListAccess):
-        return _contains_gml_undefined(expr.target) or _contains_gml_undefined(expr.index)
-    if isinstance(expr, _Member):
-        return _contains_gml_undefined(expr.target)
+def _needs_runtime_equality(expr: _Expression) -> bool:
+    pending = [expr]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, _Name) and node.value not in {"true", "false", "INF"}:
+            # NaN, undefined, pointers and handles all need GameMaker comparison.
+            return True
+        if isinstance(node, (_ArrayLiteral, _StructLiteral, _FunctionLiteral, _Call, _NewCall)):
+            return True
+        if isinstance(node, (_Index, _StructAccess, _DSMapAccess, _DSListAccess, Member)):
+            return True
+        if isinstance(node, (_Grouped, _Unary, _Binary, _Ternary)):
+            pending.extend(expression_children(node))
     return False
-
-
-def _contains_gml_nan(expr: _Expression) -> bool:
-    if isinstance(expr, _Name):
-        return expr.value == "NAN"
-    if isinstance(expr, _Grouped):
-        return _contains_gml_nan(expr.expr)
-    if isinstance(expr, _Unary):
-        return _contains_gml_nan(expr.operand)
-    if isinstance(expr, _Binary):
-        return _contains_gml_nan(expr.left) or _contains_gml_nan(expr.right)
-    if isinstance(expr, _Ternary):
-        return (
-            _contains_gml_nan(expr.condition)
-            or _contains_gml_nan(expr.true_expr)
-            or _contains_gml_nan(expr.false_expr)
-        )
-    if isinstance(expr, _Call):
-        return _contains_gml_nan(expr.callee) or any(_contains_gml_nan(arg) for arg in expr.args)
-    if isinstance(expr, _ArrayLiteral):
-        return any(_contains_gml_nan(element) for element in expr.elements)
-    if isinstance(expr, _FunctionLiteral):
-        return False
-    if isinstance(expr, _NewCall):
-        return _contains_gml_nan(expr.constructor) or any(
-            _contains_gml_nan(arg) for arg in expr.args
-        )
-    if isinstance(expr, _StructLiteral):
-        return any(_contains_gml_nan(field_value) for _field_name, field_value in expr.fields)
-    if isinstance(expr, _Index):
-        return _contains_gml_nan(expr.target) or _contains_gml_nan(expr.index)
-    if isinstance(expr, (_StructAccess, _DSMapAccess)):
-        return _contains_gml_nan(expr.target) or _contains_gml_nan(expr.key)
-    if isinstance(expr, _DSListAccess):
-        return _contains_gml_nan(expr.target) or _contains_gml_nan(expr.index)
-    if isinstance(expr, _Member):
-        return _contains_gml_nan(expr.target)
-    return False
-
-
-def _contains_gml_pointer(expr: _Expression) -> bool:
-    if isinstance(expr, _Name):
-        return expr.value in ("GMRuntime.gml_pointer_null()", "GMRuntime.gml_pointer_invalid()")
-    if isinstance(expr, _Grouped):
-        return _contains_gml_pointer(expr.expr)
-    if isinstance(expr, _Unary):
-        return _contains_gml_pointer(expr.operand)
-    if isinstance(expr, _Binary):
-        return _contains_gml_pointer(expr.left) or _contains_gml_pointer(expr.right)
-    if isinstance(expr, _Ternary):
-        return (
-            _contains_gml_pointer(expr.condition)
-            or _contains_gml_pointer(expr.true_expr)
-            or _contains_gml_pointer(expr.false_expr)
-        )
-    if isinstance(expr, _Call):
-        return (
-            isinstance(expr.callee, _Name)
-            and expr.callee.value == "ptr"
-        ) or any(_contains_gml_pointer(arg) for arg in expr.args)
-    if isinstance(expr, _ArrayLiteral):
-        return any(_contains_gml_pointer(element) for element in expr.elements)
-    if isinstance(expr, _FunctionLiteral):
-        return False
-    if isinstance(expr, _NewCall):
-        return _contains_gml_pointer(expr.constructor) or any(
-            _contains_gml_pointer(arg) for arg in expr.args
-        )
-    if isinstance(expr, _StructLiteral):
-        return any(_contains_gml_pointer(field_value) for _field_name, field_value in expr.fields)
-    if isinstance(expr, _Index):
-        return _contains_gml_pointer(expr.target) or _contains_gml_pointer(expr.index)
-    if isinstance(expr, (_StructAccess, _DSMapAccess)):
-        return _contains_gml_pointer(expr.target) or _contains_gml_pointer(expr.key)
-    if isinstance(expr, _DSListAccess):
-        return _contains_gml_pointer(expr.target) or _contains_gml_pointer(expr.index)
-    if isinstance(expr, _Member):
-        return _contains_gml_pointer(expr.target)
-    return False
-
-
-def _contains_gml_handle(expr: _Expression) -> bool:
-    if isinstance(expr, _Name):
-        return expr.value == "GMRuntime.gml_instance_noone()"
-    if isinstance(expr, _Grouped):
-        return _contains_gml_handle(expr.expr)
-    if isinstance(expr, _Unary):
-        return _contains_gml_handle(expr.operand)
-    if isinstance(expr, _Binary):
-        return _contains_gml_handle(expr.left) or _contains_gml_handle(expr.right)
-    if isinstance(expr, _Ternary):
-        return (
-            _contains_gml_handle(expr.condition)
-            or _contains_gml_handle(expr.true_expr)
-            or _contains_gml_handle(expr.false_expr)
-        )
-    if isinstance(expr, _Call):
-        return any(_contains_gml_handle(arg) for arg in expr.args)
-    if isinstance(expr, _ArrayLiteral):
-        return any(_contains_gml_handle(element) for element in expr.elements)
-    if isinstance(expr, _FunctionLiteral):
-        return False
-    if isinstance(expr, _NewCall):
-        return _contains_gml_handle(expr.constructor) or any(
-            _contains_gml_handle(arg) for arg in expr.args
-        )
-    if isinstance(expr, _StructLiteral):
-        return any(_contains_gml_handle(field_value) for _field_name, field_value in expr.fields)
-    if isinstance(expr, _Index):
-        return _contains_gml_handle(expr.target) or _contains_gml_handle(expr.index)
-    if isinstance(expr, (_StructAccess, _DSMapAccess)):
-        return _contains_gml_handle(expr.target) or _contains_gml_handle(expr.key)
-    if isinstance(expr, _DSListAccess):
-        return _contains_gml_handle(expr.target) or _contains_gml_handle(expr.index)
-    if isinstance(expr, _Member):
-        return _contains_gml_handle(expr.target)
-    return False
-
-
-def _may_need_gml_reference_equality(expr: _Expression) -> bool:
-    if isinstance(expr, _Name):
-        return expr.value not in {"true", "false", "INF", "NAN"}
-    if isinstance(expr, (_ArrayLiteral, _StructLiteral, _FunctionLiteral)):
-        return True
-    if isinstance(expr, (_Call, _NewCall, _Index, _StructAccess, _DSMapAccess, _DSListAccess, _Member)):
-        return True
-    if isinstance(expr, _Grouped):
-        return _may_need_gml_reference_equality(expr.expr)
-    if isinstance(expr, _Unary):
-        return _may_need_gml_reference_equality(expr.operand)
-    if isinstance(expr, _Binary):
-        return _may_need_gml_reference_equality(expr.left) or _may_need_gml_reference_equality(expr.right)
-    if isinstance(expr, _Ternary):
-        return (
-            _may_need_gml_reference_equality(expr.condition)
-            or _may_need_gml_reference_equality(expr.true_expr)
-            or _may_need_gml_reference_equality(expr.false_expr)
-        )
-    return False
-
-
-def _emit_truthy_expression(
-    expr: _Expression,
-    local_names: Iterable[str],
-    scope_context: _ScopeContext | None = None,
-) -> str:
-    if _emits_boolean_result(expr):
-        return _emit_expression(expr, local_names, scope_context=scope_context)[0]
-    return _gml_bool_call(_emit_expression(expr, local_names, scope_context=scope_context)[0])
 
 
 def emit_gml_truthy_expression(
@@ -1566,14 +1036,18 @@ def emit_gml_truthy_expression(
     local_names: Iterable[str],
     scope_context: ScopeContext | None = None,
 ) -> str:
-    return _emit_truthy_expression(expr, local_names, scope_context=scope_context)
+    text = _emit_expression(expr, local_names, scope_context=scope_context)[0]
+    return _truthy_text(expr, text)
+
+
+def _truthy_text(expr: _Expression, text: str) -> str:
+    return text if _emits_boolean_result(expr) else _gml_bool_call(text)
 
 
 def _emits_boolean_result(expr: _Expression) -> bool:
+    expr = _unwrap_grouped_expression(expr)
     if isinstance(expr, _Name):
         return expr.value in ("true", "false")
-    if isinstance(expr, _Grouped):
-        return _emits_boolean_result(expr.expr)
     if isinstance(expr, _Unary):
         return expr.operator in ("!", "not")
     if isinstance(expr, _Binary):
@@ -1590,15 +1064,9 @@ def _gml_bool_call(expression: str) -> str:
 def _emit_child(
     expr: _Expression,
     parent_precedence: int,
-    is_right_child: bool = False,
-    parent_operator: str | None = None,
-    local_names: Iterable[str] | None = None,
-    scope_context: _ScopeContext | None = None,
+    *,
+    local_names: Iterable[str],
+    scope_context: ScopeContext,
 ) -> str:
     text, precedence = _emit_expression(expr, local_names, scope_context=scope_context)
-    needs_parentheses = precedence < parent_precedence
-    if is_right_child and precedence == parent_precedence and parent_operator not in RIGHT_ASSOCIATIVE:
-        needs_parentheses = True
-    if needs_parentheses:
-        return f"({text})"
-    return text
+    return f"({text})" if precedence < parent_precedence else text

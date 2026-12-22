@@ -10,9 +10,7 @@ size, so a camera following an instance stops at the new right edge.
 from __future__ import annotations
 
 import json
-import tempfile
 import unittest
-from pathlib import Path
 
 from tests.gamemaker_project_support import (
     EVENT_CREATE,
@@ -23,12 +21,8 @@ from tests.gamemaker_project_support import (
     InstanceLayer,
     RoomInstance,
     RoomView,
-    add_probe_autoload,
-    convert_gamemaker_project,
-    run_converted_project,
-    write_gamemaker_project,
+    run_project_probe,
 )
-from tests.godot_test_support import find_smoke_godot_binary
 
 _CTRL_A_CREATE = """\
 if (!variable_global_exists("log")) {
@@ -120,18 +114,7 @@ func _process(_delta):
 
 class TestRoomSizeGodot(unittest.TestCase):
     def test_room_takes_the_stored_size_when_it_starts(self) -> None:
-        godot_binary = find_smoke_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            write_gamemaker_project(root / "gamemaker", _PROJECT)
-            convert_gamemaker_project(root / "gamemaker", root / "godot")
-            add_probe_autoload(root / "godot", _PROBE)
-            result = run_converted_project(godot_binary, root / "godot")
-            output = result.stdout + result.stderr
-
-        self.assertEqual(result.returncode, 0, output)
+        output = run_project_probe(self, _PROJECT, _PROBE)
         self.assertNotIn("SCRIPT ERROR", output)
         self.assertNotIn("GML runtime error", output)
         lines = [line for line in output.splitlines() if line.startswith("ROOM_SIZE_LOG ")]

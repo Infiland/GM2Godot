@@ -51,386 +51,274 @@ class RuntimeAPIIndexEntry:
     test_modules: tuple[str, ...]
 
 
+# Some segments share a numeric prefix. Refer to dependencies by their full filename.
+_PRELUDE = "00_prelude.gd"
+_ASSETS = "15_asset_registry.gd"
+_HANDLES = "10_handles_and_instances.gd"
+_LAYERS = "11_layers.gd"
+_METHODS = "20_methods_and_exceptions.gd"
+_ARITHMETIC = "30_numeric_arithmetic.gd"
+_MATHS = "35_maths_numbers.gd"
+_ARRAYS = "40_arrays_structs_variables.gd"
+_COLLISION = "45_collision_queries.gd"
+_MOTION = "46_motion_helpers.gd"
+_PATHS = "47_paths_motion_planning.gd"
+_DRAWING = "48_drawing_basic_forms.gd"
+_SURFACES = "49_drawing_surfaces.gd"
+_PIPELINE = "50_draw_pipeline.gd"
+_PARTICLES = "51_particles.gd"
+_CAMERAS = "52_cameras_display.gd"
+_INPUT = "53_game_input.gd"
+_AUDIO = "54_audio_runtime.gd"
+_ROOMS = "55_room_game_flow.gd"
+_TIME = "56_time_alarms.gd"
+_COLLECTIONS = "57_ds_lists_stacks_queues.gd"
+_STATIC_TYPES = "50_static_types_and_clone.gd"
+_CONVERSION = "60_conversion_helpers.gd"
+_SEQUENCES = "61_sequences_timelines.gd"
+_BUFFERS = "66_buffers.gd"
+_ASYNC = "67_async_runtime.gd"
+_HANDLE_STRINGS = "70_handle_string_helpers.gd"
+_OS = "72_os_debug_gc.gd"
+_GAME_STEP = "74_game_step.gd"
+
+
 def _segment(
     file_name: str,
     description: str,
-    *,
-    depends_on: tuple[str, ...] = (),
-    tests: tuple[str, ...] = (),
+    *tests: str,
+    depends_on: tuple[str, ...] = (_PRELUDE,),
 ) -> RuntimeSegmentDefinition:
     return RuntimeSegmentDefinition(
         file_name=file_name,
         description=description,
         depends_on=depends_on,
-        test_modules=tests,
+        test_modules=tuple(f"tests/test_{name}.py" for name in tests),
     )
 
 
 RUNTIME_SEGMENTS: tuple[RuntimeSegmentDefinition, ...] = (
     _segment(
-        "00_prelude.gd",
-        "Core GML value classes, constants, and primitive type predicates.",
-        tests=("tests/test_gml_runtime.py",),
+        _PRELUDE, "Core GML value classes, constants, and primitive type predicates.",
+        "gml_runtime",
+        depends_on=(),
     ),
     _segment(
-        "15_asset_registry.gd",
-        "Asset lookup, legacy ids, dynamic asset registration, and asset tags.",
-        depends_on=("00_prelude.gd",),
-        tests=("tests/test_asset_registry.py", "tests/test_gml_runtime.py"),
+        _ASSETS, "Asset lookup, legacy ids, dynamic asset registration, and asset tags.",
+        "asset_registry", "gml_runtime",
     ),
     _segment(
-        "10_handles_and_instances.gd",
-        "Generic handles, instance registry, selectors, and built-in globals.",
-        depends_on=("00_prelude.gd",),
-        tests=("tests/test_gml_runtime.py", "tests/test_instance_registry_godot.py"),
+        _HANDLES, "Generic handles, instance registry, selectors, and built-in globals.",
+        "gml_runtime", "instance_registry_godot",
     ),
     _segment(
-        "11_layers.gd",
-        "Layer and layer-element handles backed by Godot scene nodes.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd"),
-        tests=("tests/test_layers_runtime_godot.py",),
+        _LAYERS, "Layer and layer-element handles backed by Godot scene nodes.",
+        "layers_runtime_godot",
+        depends_on=(_PRELUDE, _HANDLES),
     ),
     _segment(
-        "20_methods_and_exceptions.gd",
-        "Method binding, script calling, exceptions, and unsupported-call helpers.",
-        depends_on=("00_prelude.gd",),
-        tests=("tests/test_gml_runtime.py",),
+        _METHODS, "Method binding, script calling, exceptions, and unsupported-call helpers.",
+        "gml_runtime",
     ),
     _segment(
-        "30_numeric_arithmetic.gd",
-        "GML arithmetic, comparison, nullish, and boolean operators.",
-        depends_on=("00_prelude.gd",),
-        tests=("tests/test_gml_runtime.py", "tests/test_gml_value_semantics_godot.py"),
+        _ARITHMETIC, "GML arithmetic, comparison, nullish, and boolean operators.",
+        "gml_runtime", "gml_value_semantics_godot",
     ),
     _segment(
-        "35_maths_numbers.gd",
-        "Math, number conversion, random, and geometry helpers.",
-        depends_on=("00_prelude.gd", "30_numeric_arithmetic.gd"),
-        tests=(
-            "tests/test_gml_runtime.py",
-            "tests/test_math_random_godot.py",
-            "tests/test_gml_value_semantics_godot.py",
-        ),
+        _MATHS, "Math, number conversion, random, and geometry helpers.",
+        "gml_runtime", "math_random_godot", "gml_value_semantics_godot",
+        depends_on=(_PRELUDE, _ARITHMETIC),
     ),
     _segment(
-        "40_arrays_structs_variables.gd",
-        "Array, struct, static, dynamic variable, and selector access helpers.",
-        depends_on=(
-            "00_prelude.gd",
-            "10_handles_and_instances.gd",
-            "20_methods_and_exceptions.gd",
-            "30_numeric_arithmetic.gd",
-        ),
-        tests=("tests/test_gml_runtime.py", "tests/test_objects.py"),
+        _ARRAYS, "Array, struct, static, dynamic variable, and selector access helpers.",
+        "gml_runtime", "objects",
+        depends_on=(_PRELUDE, _HANDLES, _METHODS, _ARITHMETIC),
     ),
     _segment(
-        "45_collision_queries.gd",
-        "GameMaker bounding boxes, collision masks, collision queries and collision events.",
-        depends_on=(
-            "00_prelude.gd",
-            "10_handles_and_instances.gd",
-            "15_asset_registry.gd",
-            "35_maths_numbers.gd",
-            "40_arrays_structs_variables.gd",
-        ),
-        tests=(
-            "tests/test_collision_queries_godot.py",
-            "tests/test_collision_events_godot.py",
-            "tests/test_precise_collision_masks_godot.py",
-        ),
+        _COLLISION, "GameMaker bounding boxes, collision masks, collision queries and collision events.",
+        "collision_queries_godot", "collision_events_godot", "precise_collision_masks_godot",
+        depends_on=(_PRELUDE, _HANDLES, _ASSETS, _MATHS, _ARRAYS),
     ),
     _segment(
-        "45_collision_tilemaps.gd",
-        "GameMaker collision queries against tilemap elements and their tiles.",
-        depends_on=(
-            "00_prelude.gd",
-            "10_handles_and_instances.gd",
-            "11_layers.gd",
-            "45_collision_queries.gd",
-        ),
-        tests=("tests/test_tilemap_collisions_godot.py",),
+        "45_collision_tilemaps.gd", "GameMaker collision queries against tilemap elements and their tiles.",
+        "tilemap_collisions_godot",
+        depends_on=(_PRELUDE, _HANDLES, _LAYERS, _COLLISION),
     ),
     _segment(
-        "46_motion_helpers.gd",
-        "Motion, direction, friction, and wrapping helpers.",
-        depends_on=(
-            "00_prelude.gd",
-            "30_numeric_arithmetic.gd",
-            "35_maths_numbers.gd",
-            "45_collision_queries.gd",
-        ),
-        tests=("tests/test_motion_helpers_godot.py",),
+        _MOTION, "Motion, direction, friction, and wrapping helpers.",
+        "motion_helpers_godot",
+        depends_on=(_PRELUDE, _ARITHMETIC, _MATHS, _COLLISION),
     ),
     _segment(
-        "47_paths_motion_planning.gd",
-        "Path asset state, path following, and route planning helpers.",
-        depends_on=("00_prelude.gd", "35_maths_numbers.gd", "46_motion_helpers.gd"),
-        tests=("tests/test_paths_motion_godot.py",),
+        _PATHS, "Path asset state, path following, and route planning helpers.",
+        "paths_motion_godot",
+        depends_on=(_PRELUDE, _MATHS, _MOTION),
     ),
     _segment(
-        "47_motion_planning_steps.gd",
-        "move_and_collide, mp_linear_step, mp_potential_step and mp_grid_add_instances.",
-        depends_on=(
-            "00_prelude.gd",
-            "10_handles_and_instances.gd",
-            "35_maths_numbers.gd",
-            "45_collision_queries.gd",
-            "46_motion_helpers.gd",
-            "47_paths_motion_planning.gd",
-        ),
-        tests=(
-            "tests/test_motion_planning_steps_godot.py",
-            "tests/test_move_and_collide_tilemaps_godot.py",
-        ),
+        "47_motion_planning_steps.gd", "move_and_collide, mp_linear_step, mp_potential_step and mp_grid_add_instances.",
+        "motion_planning_steps_godot", "move_and_collide_tilemaps_godot",
+        depends_on=(_PRELUDE, _HANDLES, _MATHS, _COLLISION, _MOTION, _PATHS),
     ),
     _segment(
-        "48_drawing_basic_forms.gd",
-        "Draw state, primitive drawing, sprite, text, texture, and video helpers.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd", "15_asset_registry.gd"),
-        tests=(
-            "tests/test_draw_basic_godot.py",
-            "tests/test_draw_sprite_text_godot.py",
-            "tests/test_font_text_godot.py",
-            "tests/test_font_view_render_godot.py",
-        ),
+        _DRAWING, "Draw state, primitive drawing, sprite, text, texture, and video helpers.",
+        "draw_basic_godot", "draw_sprite_text_godot", "font_text_godot", "font_view_render_godot",
+        depends_on=(_PRELUDE, _HANDLES, _ASSETS),
     ),
     _segment(
-        "49_drawing_surfaces.gd",
-        "Surface handles, application surface state, and surface draw targets.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd", "48_drawing_basic_forms.gd"),
-        tests=("tests/test_draw_surfaces_godot.py",),
+        _SURFACES, "Surface handles, application surface state, and surface draw targets.",
+        "draw_surfaces_godot",
+        depends_on=(_PRELUDE, _HANDLES, _DRAWING),
     ),
     _segment(
-        "50_draw_pipeline.gd",
-        "Draw event dispatch, RenderingServer draw sinks, GPU state segments, and depth ordering.",
-        depends_on=(
-            "00_prelude.gd",
-            "10_handles_and_instances.gd",
-            "48_drawing_basic_forms.gd",
-            "49_drawing_surfaces.gd",
-        ),
-        tests=(
-            "tests/test_draw_event_dispatch_godot.py",
-            "tests/test_draw_pipeline_godot.py",
-        ),
+        _PIPELINE, "Draw event dispatch, RenderingServer draw sinks, GPU state segments, and depth ordering.",
+        "draw_event_dispatch_godot", "draw_pipeline_godot",
+        depends_on=(_PRELUDE, _HANDLES, _DRAWING, _SURFACES),
     ),
     _segment(
-        "51_particles.gd",
-        "Particle system, type, emitter, and built-in effect helpers.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd", "48_drawing_basic_forms.gd"),
-        tests=("tests/test_particles_runtime_godot.py",),
+        _PARTICLES, "Particle system, type, emitter, and built-in effect helpers.",
+        "particles_runtime_godot",
+        depends_on=(_PRELUDE, _HANDLES, _DRAWING),
     ),
     _segment(
-        "52_cameras_display.gd",
-        "Camera, view, window, display, cursor, and GUI metric helpers.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd"),
-        tests=("tests/test_cameras_display_godot.py",),
+        _CAMERAS, "Camera, view, window, display, cursor, and GUI metric helpers.",
+        "cameras_display_godot",
+        depends_on=(_PRELUDE, _HANDLES),
     ),
     _segment(
-        "53_game_input.gd",
-        "Keyboard, mouse, gamepad, gesture, and virtual-keyboard helpers.",
-        depends_on=("00_prelude.gd",),
-        tests=("tests/test_game_input_godot.py",),
+        _INPUT, "Keyboard, mouse, gamepad, gesture, and virtual-keyboard helpers.",
+        "game_input_godot",
     ),
     _segment(
-        "54_audio_runtime.gd",
-        "Audio bus, emitter, listener, sync-group, and playback helpers.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd", "15_asset_registry.gd"),
-        tests=("tests/test_audio_runtime_godot.py", "tests/test_audio_gain_fades_godot.py"),
+        _AUDIO, "Audio bus, emitter, listener, sync-group, and playback helpers.",
+        "audio_runtime_godot", "audio_gain_fades_godot",
+        depends_on=(_PRELUDE, _HANDLES, _ASSETS),
     ),
     _segment(
-        "55_room_game_flow.gd",
-        "Room order, game flow, transitions, and restart/end behavior.",
-        depends_on=(
-            "00_prelude.gd",
-            "10_handles_and_instances.gd",
-            "11_layers.gd",
-            "15_asset_registry.gd",
-            "51_particles.gd",
-            "52_cameras_display.gd",
-        ),
-        tests=("tests/test_room_game_flow_godot.py",),
+        _ROOMS, "Room order, game flow, transitions, and restart/end behavior.",
+        "room_game_flow_godot",
+        depends_on=(_PRELUDE, _HANDLES, _LAYERS, _ASSETS, _PARTICLES, _CAMERAS),
     ),
     _segment(
-        "56_time_alarms.gd",
-        "Date, time, delta-time, and alarm helpers.",
-        depends_on=("00_prelude.gd", "30_numeric_arithmetic.gd"),
-        tests=("tests/test_time_alarms_godot.py",),
+        _TIME, "Date, time, delta-time, and alarm helpers.",
+        "time_alarms_godot",
+        depends_on=(_PRELUDE, _ARITHMETIC),
     ),
     _segment(
-        "56_dates.gd",
-        "Date functions, the local time zone's rules, and date_set_timezone.",
-        depends_on=("00_prelude.gd", "35_maths_numbers.gd"),
-        tests=("tests/test_dates_godot.py",),
+        "56_dates.gd", "Date functions, the local time zone's rules, and date_set_timezone.",
+        "dates_godot",
+        depends_on=(_PRELUDE, _MATHS),
     ),
     _segment(
         "56_object_variable_definitions.gd",
         "Object Variable Definitions and room instance overrides run before the Create event.",
-        depends_on=(
-            "00_prelude.gd",
-            "10_handles_and_instances.gd",
-            "55_room_game_flow.gd",
-            "56_time_alarms.gd",
-        ),
-        tests=("tests/test_variable_definitions_godot.py",),
+        "variable_definitions_godot",
+        depends_on=(_PRELUDE, _HANDLES, _ROOMS, _TIME),
     ),
     _segment(
-        "57_ds_lists_stacks_queues.gd",
-        "List, stack, queue, and priority data structure handles with destroyed-handle guards.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd"),
-        tests=("tests/test_ds_collections_godot.py",),
+        _COLLECTIONS, "List, stack, queue, and priority data structure handles with destroyed-handle guards.",
+        "ds_collections_godot",
+        depends_on=(_PRELUDE, _HANDLES),
     ),
     _segment(
         "58_ds_maps.gd",
         "Map data structure handles, accessors, destroyed-handle guards, JSON bridges, and persistence.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd", "57_ds_lists_stacks_queues.gd"),
-        tests=("tests/test_ds_collections_godot.py",),
+        "ds_collections_godot",
+        depends_on=(_PRELUDE, _HANDLES, _COLLECTIONS),
     ),
     _segment(
         "59_ds_grids.gd",
         "Grid data structure handles, accessors, regions, math operations, and destroyed-handle guards.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd"),
-        tests=("tests/test_ds_collections_godot.py",),
+        "ds_collections_godot",
+        depends_on=(_PRELUDE, _HANDLES),
     ),
     _segment(
-        "50_static_types_and_clone.gd",
-        "Deep clone helpers, equality and ordering value semantics, and static type metadata.",
-        depends_on=(
-            "00_prelude.gd",
-            "20_methods_and_exceptions.gd",
-            "35_maths_numbers.gd",
-            "40_arrays_structs_variables.gd",
-        ),
-        tests=("tests/test_gml_runtime.py", "tests/test_gml_value_semantics_godot.py"),
+        _STATIC_TYPES, "Deep clone helpers, equality and ordering value semantics, and static type metadata.",
+        "gml_runtime", "gml_value_semantics_godot",
+        depends_on=(_PRELUDE, _METHODS, _MATHS, _ARRAYS),
     ),
     _segment(
-        "60_conversion_helpers.gd",
-        "String, real, integer, boolean, and cross-type conversion helpers.",
-        depends_on=("00_prelude.gd", "50_static_types_and_clone.gd"),
-        tests=("tests/test_gml_runtime.py",),
+        _CONVERSION, "String, real, integer, boolean, and cross-type conversion helpers.",
+        "gml_runtime",
+        depends_on=(_PRELUDE, _STATIC_TYPES),
     ),
     _segment(
-        "61_sequences_timelines.gd",
-        "Sequence and timeline asset/runtime lifecycle helpers.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd", "15_asset_registry.gd", "56_time_alarms.gd"),
-        tests=("tests/test_sequences_timelines_godot.py",),
+        _SEQUENCES, "Sequence and timeline asset/runtime lifecycle helpers.",
+        "sequences_timelines_godot",
+        depends_on=(_PRELUDE, _HANDLES, _ASSETS, _TIME),
     ),
     _segment(
         "62_authored_sequence_tracks.gd",
         "Authored sequence track, keyframe, nested playback, effect, and broadcast evaluation.",
-        depends_on=(
-            "10_handles_and_instances.gd",
-            "48_drawing_basic_forms.gd",
-            "54_audio_runtime.gd",
-            "56_time_alarms.gd",
-            "61_sequences_timelines.gd",
-        ),
-        tests=("tests/test_sequences_timelines_godot.py",),
+        "sequences_timelines_godot",
+        depends_on=(_HANDLES, _DRAWING, _AUDIO, _TIME, _SEQUENCES),
     ),
     _segment(
-        "65_files_ini_json.gd",
-        "Filesystem, text file, binary file, INI, and JSON helpers.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd", "60_conversion_helpers.gd"),
-        tests=("tests/test_files_ini_json_godot.py",),
+        "65_files_ini_json.gd", "Filesystem, text file, binary file, INI, and JSON helpers.",
+        "files_ini_json_godot",
+        depends_on=(_PRELUDE, _HANDLES, _CONVERSION),
     ),
     _segment(
-        "66_buffers.gd",
-        "Buffer handles, binary read/write, compression, hashing, and checksums.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd", "60_conversion_helpers.gd"),
-        tests=("tests/test_buffers_godot.py",),
+        _BUFFERS, "Buffer handles, binary read/write, compression, hashing, and checksums.",
+        "buffers_godot",
+        depends_on=(_PRELUDE, _HANDLES, _CONVERSION),
     ),
     _segment(
-        "67_async_runtime.gd",
-        "Async queue, async_load payload, HTTP request, and dispatch helpers.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd", "66_buffers.gd"),
-        tests=("tests/test_async_http_godot.py",),
+        _ASYNC, "Async queue, async_load payload, HTTP request, and dispatch helpers.",
+        "async_http_godot",
+        depends_on=(_PRELUDE, _HANDLES, _BUFFERS),
     ),
     _segment(
-        "68_networking.gd",
-        "TCP/UDP socket handles and async networking payload helpers.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd", "66_buffers.gd", "67_async_runtime.gd"),
-        tests=("tests/test_networking_godot.py",),
+        "68_networking.gd", "TCP/UDP socket handles and async networking payload helpers.",
+        "networking_godot",
+        depends_on=(_PRELUDE, _HANDLES, _BUFFERS, _ASYNC),
     ),
     _segment(
-        "69_physics.gd",
-        "Physics world/body/fixture/joint compatibility helpers.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd"),
-        tests=("tests/test_physics_runtime_godot.py",),
+        "69_physics.gd", "Physics world/body/fixture/joint compatibility helpers.",
+        "physics_runtime_godot",
+        depends_on=(_PRELUDE, _HANDLES),
     ),
     _segment(
-        "70_handle_string_helpers.gd",
-        "Handle parsing, Unicode codepoint string helpers, hashing, and value serialization helpers.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd", "60_conversion_helpers.gd"),
-        tests=("tests/test_gml_runtime.py",),
+        _HANDLE_STRINGS, "Handle parsing, Unicode codepoint string helpers, hashing, and value serialization helpers.",
+        "gml_runtime",
+        depends_on=(_PRELUDE, _HANDLES, _CONVERSION),
     ),
     _segment(
-        "71_flex_panels.gd",
-        "Flex panel node registry, layout properties, and compatibility diagnostics.",
-        depends_on=("00_prelude.gd", "10_handles_and_instances.gd"),
-        tests=("tests/test_flex_panels_godot.py",),
+        "71_flex_panels.gd", "Flex panel node registry, layout properties, and compatibility diagnostics.",
+        "flex_panels_godot",
+        depends_on=(_PRELUDE, _HANDLES),
     ),
     _segment(
-        "72_os_debug_gc.gd",
-        "OS, environment, clipboard, debug, weak-reference, and GC helpers.",
-        depends_on=("00_prelude.gd", "20_methods_and_exceptions.gd", "60_conversion_helpers.gd"),
-        tests=("tests/test_os_debug_gc_godot.py",),
+        _OS, "OS, environment, clipboard, debug, weak-reference, and GC helpers.",
+        "os_debug_gc_godot",
+        depends_on=(_PRELUDE, _METHODS, _CONVERSION),
     ),
     _segment(
-        "73_platform_services.gd",
-        "Platform service bridge hooks for Steam, achievements, media, and OS services.",
-        depends_on=("00_prelude.gd", "67_async_runtime.gd", "72_os_debug_gc.gd"),
-        tests=("tests/test_platform_services_godot.py",),
+        "73_platform_services.gd", "Platform service bridge hooks for Steam, achievements, media, and OS services.",
+        "platform_services_godot",
+        depends_on=(_PRELUDE, _ASYNC, _OS),
     ),
     _segment(
-        "74_game_step.gd",
-        "GameMaker step loop: frame pump, image animation, Other events, and room-change abort.",
-        depends_on=(
-            "00_prelude.gd",
-            "15_asset_registry.gd",
-            "45_collision_queries.gd",
-            "52_cameras_display.gd",
-            "53_game_input.gd",
-            "55_room_game_flow.gd",
-            "56_time_alarms.gd",
-            "67_async_runtime.gd",
-        ),
-        tests=("tests/test_game_step_godot.py", "tests/test_event_scheduler_godot.py"),
+        _GAME_STEP, "GameMaker step loop: frame pump, image animation, Other events, and room-change abort.",
+        "game_step_godot", "event_scheduler_godot",
+        depends_on=(_PRELUDE, _ASSETS, _COLLISION, _CAMERAS, _INPUT, _ROOMS, _TIME, _ASYNC),
     ),
     _segment(
         "75_instance_activation.gd",
         "Instance deactivation and activation: active lists, regions, layers, and node processing.",
-        depends_on=(
-            "00_prelude.gd",
-            "10_handles_and_instances.gd",
-            "11_layers.gd",
-            "45_collision_queries.gd",
-            "50_draw_pipeline.gd",
-            "50_static_types_and_clone.gd",
-        ),
-        tests=("tests/test_instance_deactivation_godot.py",),
+        "instance_deactivation_godot",
+        depends_on=(_PRELUDE, _HANDLES, _LAYERS, _COLLISION, _PIPELINE, _STATIC_TYPES),
     ),
     _segment(
         "76_instance_change.gd",
-        "instance_change: Destroy, Clean Up and Create events, the node's switch to the new object's script and "
-        "the rest of the calling event.",
-        depends_on=(
-            "00_prelude.gd",
-            "10_handles_and_instances.gd",
-            "45_collision_queries.gd",
-            "50_draw_pipeline.gd",
-            "53_game_input.gd",
-            "55_room_game_flow.gd",
-            "56_time_alarms.gd",
-            "70_handle_string_helpers.gd",
-            "74_game_step.gd",
-        ),
-        tests=("tests/test_instance_change_godot.py",),
+        "instance_change: Destroy, Clean Up and Create events, the node's switch to the new object's script "
+        "and the rest of the calling event.",
+        "instance_change_godot",
+        depends_on=(_PRELUDE, _HANDLES, _COLLISION, _PIPELINE, _INPUT, _ROOMS, _TIME, _HANDLE_STRINGS, _GAME_STEP),
     ),
     _segment(
-        "80_static_hash_clone_error.gd",
-        "Late compatibility wrappers for static, hash, clone, and error helpers.",
-        depends_on=("00_prelude.gd", "20_methods_and_exceptions.gd", "50_static_types_and_clone.gd", "60_conversion_helpers.gd"),
-        tests=("tests/test_gml_runtime.py",),
+        "80_static_hash_clone_error.gd", "Late compatibility wrappers for static, hash, clone, and error helpers.",
+        "gml_runtime",
+        depends_on=(_PRELUDE, _METHODS, _STATIC_TYPES, _CONVERSION),
     ),
 )
 

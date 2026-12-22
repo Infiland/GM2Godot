@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import socket
-import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -9,8 +8,9 @@ from pathlib import Path
 
 from src.conversion.gml_runtime import write_gml_runtime
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
-    run_headless_scene,
+    require_smoke_godot,
+    run_smoke_scene,
+    smoke_scene_text,
     write_fixture_text as _write_text,
 )
 
@@ -23,9 +23,7 @@ def _free_tcp_port() -> int:
 
 class TestNetworkingGodotSmoke(unittest.TestCase):
     def test_tcp_loopback_dispatches_async_networking_payload(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         port = _free_tcp_port()
         smoke_script = textwrap.dedent(
@@ -100,16 +98,7 @@ class TestNetworkingGodotSmoke(unittest.TestCase):
             """
         ).replace("__PORT__", str(port))
 
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node2D"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node2D")
 
         with tempfile.TemporaryDirectory() as tmp:
             project_dir = Path(tmp)
@@ -118,11 +107,7 @@ class TestNetworkingGodotSmoke(unittest.TestCase):
             _write_text(project_dir / "smoke.gd", smoke_script)
             _write_text(project_dir / "smoke.tscn", smoke_scene)
 
-            try:
-                result = run_headless_scene(godot_binary, project_dir, 'smoke.tscn', timeout=30)
-            except subprocess.TimeoutExpired as exc:
-                output = exc.output.decode("utf-8", errors="replace") if isinstance(exc.output, bytes) else str(exc.output or "")
-                self.fail("Godot networking smoke timed out\n" + output)
+            result = run_smoke_scene(self, godot_binary, project_dir, "networking")
 
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("NETWORK_SMOKE_OK", result.stdout)

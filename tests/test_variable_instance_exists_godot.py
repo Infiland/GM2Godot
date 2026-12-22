@@ -19,6 +19,7 @@ from tests.gamemaker_project_support import (
     add_probe_autoload,
     convert_gamemaker_project,
     run_converted_project,
+    run_project_probe,
     write_gamemaker_project,
 )
 from tests.godot_test_support import find_smoke_godot_binary
@@ -439,19 +440,7 @@ class TestVariableInstanceExistsGodot(unittest.TestCase):
         self.assertEqual(record["no_instance"], "0/0/0/0")
 
     def test_declared_instance_variables_exist_only_once_assigned(self) -> None:
-        godot_binary = find_smoke_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
-
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            write_gamemaker_project(root / "gamemaker", _PROJECT)
-            convert_gamemaker_project(root / "gamemaker", root / "godot")
-            add_probe_autoload(root / "godot", _PROBE)
-            result = run_converted_project(godot_binary, root / "godot")
-            output = result.stdout + result.stderr
-
-        self.assertEqual(result.returncode, 0, output)
+        output = run_project_probe(self, _PROJECT, _PROBE)
         self.assertNotIn("ERROR:", output)
         self.assertNotIn("WARNING:", output)
         trace_lines = [line for line in output.splitlines() if line.startswith("VARIABLE_EXISTS_TRACE ")]

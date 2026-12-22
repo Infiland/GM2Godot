@@ -10,7 +10,7 @@ from pathlib import Path
 from src.conversion.diagnostics import DiagnosticCollector
 from src.conversion.godot_validation import find_godot_binary
 from src.conversion.scripts import ScriptConverter
-from tests.godot_test_support import write_fixture_text as _write_text
+from tests.godot_test_support import require_godot_build, write_fixture_text as _write_text
 
 
 def _write_json(path: Path, data: dict[str, object]) -> None:
@@ -23,20 +23,7 @@ class TestScriptTopLevelEnumGodotSmoke(unittest.TestCase):
         if godot_binary is None:
             self.skipTest("Godot binary not available")
 
-        version_result = subprocess.run(
-            [godot_binary, "--version"],
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=10,
-        )
-        self.assertEqual(version_result.returncode, 0, version_result.stdout)
-        if version_result.stdout.strip() != "4.7.2.stable.official.ed1daf0bf":
-            self.skipTest(
-                "Exact Godot 4.7.2 required; found "
-                + version_result.stdout.strip()
-            )
+        require_godot_build(self, godot_binary)
 
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

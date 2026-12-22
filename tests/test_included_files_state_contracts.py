@@ -16,26 +16,24 @@ if (PROJECT_ROOT := os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     sys.path.insert(0, PROJECT_ROOT)
 
 from src.conversion import included_files as included_files_module
-from src.conversion.conversion_outcome import ConversionCounts
 from src.conversion.included_file_registry import INCLUDED_FILE_REGISTRY_RELATIVE_PATH
 from src.conversion.included_files import IncludedFilesConverter
 from src.conversion.included_files_parts import (
     constants as _included_constants,
     file_publication as _included_file_publication,
     guarded_mutations as _included_mutations,
-    locking as _included_locking,
     native_posix as _included_posix,
     native_windows as _included_windows,
     path_validation as _included_paths,
     phase_observer as _included_phases,
     record_io as _included_records,
     recorded_cleanup as _included_cleanup,
-    recovery as _included_recovery,
     recovery_codec as _included_codec,
     source_snapshots as _included_snapshots,
     stat_metadata as _included_metadata,
 )
 from tests import included_files_support as _included_support
+from tests.converter_test_support import assert_resource_counts
 
 _included_files_transaction_debris = _included_support.included_files_transaction_debris
 _ModeledWindowsCleanupParentBinding = _included_support.ModeledWindowsCleanupParentBinding
@@ -1512,21 +1510,6 @@ class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedR
                 tuple(sorted(os.listdir(journal.transaction.stage_container_path))),
             )
 
-        def recover() -> str | None:
-            project_lock = _included_locking.acquire_included_project_lock(
-                self.godot_dir,
-                project_identity,
-            )
-            try:
-                return _included_recovery.recover_included_output_set(
-                    self.godot_dir,
-                    project_identity,
-                )
-            finally:
-                _included_locking.release_included_project_lock(
-                    project_lock
-                )
-
         mutations = (
             (
                 "copied-project-receipt",
@@ -1552,7 +1535,7 @@ class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedR
                 artifact_snapshot = recovery_artifact_snapshot()
 
                 with self.assertRaises(OSError):
-                    recover()
+                    self._recover_project(self.godot_dir, project_identity)
 
                 current_commit_stat = os.lstat(commit_path)
                 self.assertEqual(
@@ -1572,7 +1555,7 @@ class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedR
         )
         with open(commit_path, "wb") as commit_file:
             commit_file.write(original_commit_content)
-        recovery_message = recover()
+        recovery_message = self._recover_project(self.godot_dir, project_identity)
         self.assertIsNotNone(recovery_message)
         self.assertIn("already committed", recovery_message or "")
         self.assertEqual(self._pair_snapshot(), committed_pair)
@@ -2226,12 +2209,7 @@ class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedR
             any("transaction cleanup failed" in message for message in logs),
             logs,
         )
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, completed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
 
     def test_cleanup_file_swap_restores_unknown_replacement_without_loss(
         self,

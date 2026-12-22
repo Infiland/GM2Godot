@@ -485,10 +485,12 @@ class IncludedManagedRootFixture(unittest.TestCase):
             staged_root_snapshot=staged_root_snapshot,
         )
 
-    def _pair_snapshot(self) -> tuple[int, dict[str, bytes], int, bytes]:
-        root_path = os.path.join(self.godot_dir, "included_files")
+    def _pair_snapshot(self, project_path: str | None = None) -> tuple[int, dict[str, bytes], int, bytes]:
+        if project_path is None:
+            project_path = self.godot_dir
+        root_path = os.path.join(project_path, "included_files")
         registry_path = os.path.join(
-            self.godot_dir,
+            project_path,
             INCLUDED_FILE_REGISTRY_RELATIVE_PATH,
         )
         files: dict[str, bytes] = {}
@@ -515,55 +517,17 @@ class IncludedManagedRootFixture(unittest.TestCase):
         self._converter(max_workers=1).convert_all()
         os.unlink(os.path.join(self.datafiles_dir, "old.txt"))
         self._write("new.txt", "new generation")
-        interruption_script = """
-import os
-import sys
-from src.conversion import included_files as included_files_module
-from src.conversion.included_files_parts import phase_observer as included_phase_observer
-from src.conversion.included_files import IncludedFilesConverter
+        self._interrupt_conversion_at("generation-committed")
 
-gm_path, godot_path = sys.argv[1:]
-
-def stop_after_phase(phase: str) -> None:
-    if phase == "generation-committed":
-        os._exit(86)
-
-included_phase_observer.after_included_transaction_phase = stop_after_phase
-IncludedFilesConverter(
-    gm_path,
-    godot_path,
-    log_callback=lambda _message: None,
-    progress_callback=lambda _value: None,
-    conversion_running=lambda: True,
-    max_workers=1,
-).convert_all()
-"""
-        environment = os.environ.copy()
-        existing_python_path = environment.get("PYTHONPATH")
-        environment["PYTHONPATH"] = (
-            PROJECT_ROOT
-            if not existing_python_path
-            else PROJECT_ROOT + os.pathsep + existing_python_path
-        )
-        interrupted = subprocess.run(
-            (
-                sys.executable,
-                "-c",
-                interruption_script,
-                self.gm_dir,
-                self.godot_dir,
-            ),
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=environment,
-        )
-        self.assertEqual(
-            interrupted.returncode,
-            86,
-            interrupted.stdout + interrupted.stderr,
-        )
+    @staticmethod
+    def _recover_project(project_path: str, project_identity: tuple[int, int] | None = None) -> str | None:
+        if project_identity is None:
+            project_identity = _included_file_publication.ensure_included_output_project_root(project_path)
+        project_lock = _included_locking.acquire_included_project_lock(project_path, project_identity)
+        try:
+            return _included_recovery.recover_included_output_set(project_path, project_identity)
+        finally:
+            _included_locking.release_included_project_lock(project_lock)
 
     def _rewrite_included_recovery_records_as_v1(
         self,
@@ -836,13 +800,32 @@ IncludedFilesConverter(
             (),
         )
 
-    def _run_interrupted_conversion(
+    def _assert_process_interruption(self, script: str, *arguments: str) -> None:
+        """Verify a hard exit at the requested boundary in a fresh Python process."""
+        environment = os.environ.copy()
+        existing_python_path = environment.get("PYTHONPATH")
+        environment["PYTHONPATH"] = (
+            PROJECT_ROOT
+            if not existing_python_path
+            else PROJECT_ROOT + os.pathsep + existing_python_path
+        )
+        interrupted = subprocess.run(
+            (sys.executable, "-c", script, *arguments),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=environment,
+        )
+        self.assertEqual(interrupted.returncode, 86, interrupted.stdout + interrupted.stderr)
+
+    def _interrupt_conversion_at(
         self,
         phase: str,
         *,
         gm_path: str | None = None,
         godot_path: str | None = None,
-    ) -> subprocess.CompletedProcess[str]:
+    ) -> None:
         interruption_script = """
 import os
 import sys
@@ -866,27 +849,11 @@ IncludedFilesConverter(
     max_workers=1,
 ).convert_all()
 """
-        environment = os.environ.copy()
-        existing_python_path = environment.get("PYTHONPATH")
-        environment["PYTHONPATH"] = (
-            PROJECT_ROOT
-            if not existing_python_path
-            else PROJECT_ROOT + os.pathsep + existing_python_path
-        )
-        return subprocess.run(
-            (
-                sys.executable,
-                "-c",
-                interruption_script,
-                self.gm_dir if gm_path is None else gm_path,
-                self.godot_dir if godot_path is None else godot_path,
-                phase,
-            ),
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=environment,
+        self._assert_process_interruption(
+            interruption_script,
+            self.gm_dir if gm_path is None else gm_path,
+            self.godot_dir if godot_path is None else godot_path,
+            phase,
         )
 
     def _assert_project_lock_can_be_reacquired(self) -> None:

@@ -25,7 +25,15 @@ from src.conversion.gml_transpiler_parts.expression_models import (
 from src.conversion.gml_transpiler_parts.lexical_api import tokenize_gml_source
 
 
-class TestGMLExpressionTranspiler(unittest.TestCase):
+class _TranspilerCase(unittest.TestCase):
+    def _assert_expression(self, source: str, expected: str) -> None:
+        self.assertEqual(transpile_gml_expression(source), expected)
+
+    def _assert_code(self, source: str, expected: str) -> None:
+        self.assertEqual(transpile_gml_code(source, indent=""), expected)
+
+
+class TestGMLExpressionTranspiler(_TranspilerCase):
     def test_builtin_variable_registry_captures_scope_defaults_and_mutability(self):
         self.assertEqual(BUILTIN_VARIABLE_REGISTRY["x"].scope, "instance")
         self.assertEqual(BUILTIN_VARIABLE_REGISTRY["x"].default, "0")
@@ -43,35 +51,23 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
         self.assertEqual(BUILTIN_VARIABLE_REGISTRY["async_load"].subsystem, "async_event")
 
     def test_preserves_arithmetic_precedence(self):
-        self.assertEqual(
-            transpile_gml_expression("a + b * c"),
-            "GMRuntime.gml_add(a, GMRuntime.gml_mul(b, c))",
-        )
-        self.assertEqual(
-            transpile_gml_expression("(a + b) * c"),
-            "GMRuntime.gml_mul((GMRuntime.gml_add(a, b)), c)",
-        )
+        self._assert_expression("a + b * c", "GMRuntime.gml_add(a, GMRuntime.gml_mul(b, c))")
+        self._assert_expression("(a + b) * c", "GMRuntime.gml_mul((GMRuntime.gml_add(a, b)), c)")
 
     def test_parses_numeric_real_literals(self):
-        self.assertEqual(transpile_gml_expression("42"), "42")
-        self.assertEqual(transpile_gml_expression("0.5"), "0.5")
-        self.assertEqual(transpile_gml_expression(".5"), ".5")
-        self.assertEqual(transpile_gml_expression("5."), "5.")
-        self.assertEqual(
-            transpile_gml_expression("1.5 / 2"),
-            "GMRuntime.gml_div(1.5, 2)",
-        )
+        self._assert_expression("42", "42")
+        self._assert_expression("0.5", "0.5")
+        self._assert_expression(".5", ".5")
+        self._assert_expression("5.", "5.")
+        self._assert_expression("1.5 / 2", "GMRuntime.gml_div(1.5, 2)")
 
     def test_strips_numeric_literal_separators(self):
-        self.assertEqual(transpile_gml_expression("100_000_000"), "100000000")
-        self.assertEqual(transpile_gml_expression("3_141.59"), "3141.59")
-        self.assertEqual(transpile_gml_expression("3.141_59"), "3.14159")
-        self.assertEqual(transpile_gml_expression("0xDEAD_BEEF"), "0xDEADBEEF")
-        self.assertEqual(transpile_gml_expression("$DEAD_BEEF"), "0xDEADBEEF")
-        self.assertEqual(
-            transpile_gml_expression("0b01101000_01101001"),
-            "0b0110100001101001",
-        )
+        self._assert_expression("100_000_000", "100000000")
+        self._assert_expression("3_141.59", "3141.59")
+        self._assert_expression("3.141_59", "3.14159")
+        self._assert_expression("0xDEAD_BEEF", "0xDEADBEEF")
+        self._assert_expression("$DEAD_BEEF", "0xDEADBEEF")
+        self._assert_expression("0b01101000_01101001", "0b0110100001101001")
 
     def test_preserves_separated_numeric_literal_values_exactly(self):
         cases = (
@@ -131,13 +127,10 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
                     transpile_gml_expression(source)
 
     def test_parses_hexadecimal_literals(self):
-        self.assertEqual(transpile_gml_expression("0x2c8e"), "0x2c8e")
-        self.assertEqual(transpile_gml_expression("0XDEAD"), "0XDEAD")
-        self.assertEqual(transpile_gml_expression("$2c8e"), "0x2c8e")
-        self.assertEqual(
-            transpile_gml_expression("$2c8e + 1"),
-            "GMRuntime.gml_add(0x2c8e, 1)",
-        )
+        self._assert_expression("0x2c8e", "0x2c8e")
+        self._assert_expression("0XDEAD", "0XDEAD")
+        self._assert_expression("$2c8e", "0x2c8e")
+        self._assert_expression("$2c8e + 1", "GMRuntime.gml_add(0x2c8e, 1)")
 
     def test_rejects_malformed_hexadecimal_literals(self):
         for source in ("0x", "$", "0x2g", "$2g"):
@@ -146,12 +139,9 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
                     transpile_gml_expression(source)
 
     def test_parses_hash_color_literals_with_gml_byte_order(self):
-        self.assertEqual(transpile_gml_expression("#dd8e2c"), "0x2c8edd")
-        self.assertEqual(transpile_gml_expression("#DD8E2C"), "0x2c8edd")
-        self.assertEqual(
-            transpile_gml_expression("#2c8edd != $2c8edd"),
-            "0xdd8e2c != 0x2c8edd",
-        )
+        self._assert_expression("#dd8e2c", "0x2c8edd")
+        self._assert_expression("#DD8E2C", "0x2c8edd")
+        self._assert_expression("#2c8edd != $2c8edd", "0xdd8e2c != 0x2c8edd")
 
     def test_rejects_malformed_hash_color_literals(self):
         for source in ("#", "#12345", "#12345g", "#1234567"):
@@ -174,22 +164,10 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
                 self.assertEqual(int(emitted, 16), value)
 
     def test_preserves_hex_literals_as_numeric_values(self):
-        self.assertEqual(
-            transpile_gml_expression("$2c8e + 10"),
-            "GMRuntime.gml_add(0x2c8e, 10)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("#dd8e2c == $2c8edd"),
-            "0x2c8edd == 0x2c8edd",
-        )
-        self.assertEqual(
-            transpile_gml_expression("typeof(#dd8e2c)"),
-            "GMRuntime.gml_typeof(0x2c8edd)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("real($2c8e)"),
-            "GMRuntime.gml_real(0x2c8e)",
-        )
+        self._assert_expression("$2c8e + 10", "GMRuntime.gml_add(0x2c8e, 10)")
+        self._assert_expression("#dd8e2c == $2c8edd", "0x2c8edd == 0x2c8edd")
+        self._assert_expression("typeof(#dd8e2c)", "GMRuntime.gml_typeof(0x2c8edd)")
+        self._assert_expression("real($2c8e)", "GMRuntime.gml_real(0x2c8e)")
 
     def test_writes_hex_literals_of_two_to_the_63_or_more_as_signed_int64(self):
         # GDScript clamps an integer literal beyond the int64 range to
@@ -216,14 +194,8 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(transpile_gml_expression(source), expected)
 
-        self.assertEqual(
-            transpile_gml_expression("x & $FFFFFFFFFFFFFFFF"),
-            "GMRuntime.gml_bit_and(position.x, (-1))",
-        )
-        self.assertEqual(
-            transpile_gml_expression("~0xFFFFFFFFFFFFFFFF"),
-            "GMRuntime.gml_bit_not((-1))",
-        )
+        self._assert_expression("x & $FFFFFFFFFFFFFFFF", "GMRuntime.gml_bit_and(position.x, (-1))")
+        self._assert_expression("~0xFFFFFFFFFFFFFFFF", "GMRuntime.gml_bit_not((-1))")
         self.assertEqual(
             transpile_gml_code("var mask = 0x8000000000000000;", indent=""),
             f"var mask = {smallest}",
@@ -257,13 +229,10 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
                 self.assertEqual(transpile_gml_expression(source), expected)
 
     def test_parses_binary_literals(self):
-        self.assertEqual(transpile_gml_expression("0b0010"), "0b0010")
-        self.assertEqual(transpile_gml_expression("0B0100"), "0B0100")
-        self.assertEqual(transpile_gml_expression("0b0110_1001"), "0b01101001")
-        self.assertEqual(
-            transpile_gml_expression("0b0010 | 0b0100"),
-            "GMRuntime.gml_bit_or(0b0010, 0b0100)",
-        )
+        self._assert_expression("0b0010", "0b0010")
+        self._assert_expression("0B0100", "0B0100")
+        self._assert_expression("0b0110_1001", "0b01101001")
+        self._assert_expression("0b0010 | 0b0100", "GMRuntime.gml_bit_or(0b0010, 0b0100)")
 
     def test_rejects_malformed_binary_literals(self):
         for source in ("0b", "0b2", "0b102", "0b_1010", "0b1010_", "0b10__10"):
@@ -272,20 +241,18 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
                     transpile_gml_expression(source)
 
     def test_parses_string_literals(self):
-        self.assertEqual(transpile_gml_expression('"hello"'), '"hello"')
-        self.assertEqual(transpile_gml_expression("'hello'"), "'hello'")
-        self.assertEqual(transpile_gml_expression(r'"Hello\"World\""'), r'"Hello\"World\""')
-        self.assertEqual(transpile_gml_expression(r'"line\nnext"'), r'"line\nnext"')
-        self.assertEqual(transpile_gml_expression(r'"C:\\tmp"'), r'"C:\\tmp"')
+        self._assert_expression('"hello"', '"hello"')
+        self._assert_expression("'hello'", "'hello'")
+        self._assert_expression(r'"Hello\"World\""', r'"Hello\"World\""')
+        self._assert_expression(r'"line\nnext"', r'"line\nnext"')
+        self._assert_expression(r'"C:\\tmp"', r'"C:\\tmp"')
 
     def test_decodes_gamemaker_string_character_escapes(self):
-        self.assertEqual(transpile_gml_expression(r'"\q"'), '"q"')
-        self.assertEqual(transpile_gml_expression(r"'\q; quote=\''"), r"'q; quote=\''")
-        self.assertEqual(transpile_gml_expression(r'"\u61a"'), r'"\u061a"')
-        self.assertEqual(
-            transpile_gml_expression(
-                r'"unicode=\u61; emoji=\u1F600; hex=\x41; octal=\101; vertical=\v"'
-            ),
+        self._assert_expression(r'"\q"', '"q"')
+        self._assert_expression(r"'\q; quote=\''", r"'q; quote=\''")
+        self._assert_expression(r'"\u61a"', r'"\u061a"')
+        self._assert_expression(
+            r'"unicode=\u61; emoji=\u1F600; hex=\x41; octal=\101; vertical=\v"',
             r'"unicode=a; emoji=\ud83d\ude00; hex=A; octal=A; vertical=\u000b"',
         )
 
@@ -312,20 +279,11 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             transpile_gml_expression('"unterminated')
 
     def test_transpiles_documented_verbatim_string_forms_without_escapes(self):
-        self.assertEqual(transpile_gml_expression('@""'), '""')
-        self.assertEqual(transpile_gml_expression("@''"), '""')
-        self.assertEqual(
-            transpile_gml_expression('@"first\nsecond\\n"'),
-            '"first\\nsecond\\\\n"',
-        )
-        self.assertEqual(
-            transpile_gml_expression("@'double \" quote'"),
-            '"double \\" quote"',
-        )
-        self.assertEqual(
-            transpile_gml_expression(r'@"a\"'),
-            '"a\\\\"',
-        )
+        self._assert_expression('@""', '""')
+        self._assert_expression("@''", '""')
+        self._assert_expression('@"first\nsecond\\n"', '"first\\nsecond\\\\n"')
+        self._assert_expression("@'double \" quote'", '"double \\" quote"')
+        self._assert_expression(r'@"a\"', '"a\\\\"')
 
     def test_verbatim_content_is_not_split_as_comments_or_statements(self):
         source = (
@@ -351,8 +309,8 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             transpile_gml_expression('@"unterminated')
 
     def test_nested_template_expression_skips_verbatim_braces_and_comments(self):
-        self.assertEqual(
-            transpile_gml_expression('$"wrapped={@\'literal { } // text\'}"'),
+        self._assert_expression(
+            '$"wrapped={@\'literal { } // text\'}"',
             'GMRuntime.gml_string_join(["wrapped=", "literal { } // text"], "")',
         )
 
@@ -373,73 +331,52 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
         self.assertEqual(literal.parts[2], "!")
 
     def test_transpiles_template_strings_with_implicit_string_conversion(self):
-        self.assertEqual(transpile_gml_expression('$""'), '""')
-        self.assertEqual(transpile_gml_expression('$"plain text"'), '"plain text"')
-        self.assertEqual(
-            transpile_gml_expression('$"{score}"'),
-            "GMRuntime.gml_string(score)",
-        )
-        self.assertEqual(
-            transpile_gml_expression('$"Hello {name}!"'),
-            'GMRuntime.gml_string_join(["Hello ", name, "!"], "")',
-        )
-        self.assertEqual(
-            transpile_gml_expression('$"{score}/{true}/{undefined}"'),
+        self._assert_expression('$""', '""')
+        self._assert_expression('$"plain text"', '"plain text"')
+        self._assert_expression('$"{score}"', "GMRuntime.gml_string(score)")
+        self._assert_expression('$"Hello {name}!"', 'GMRuntime.gml_string_join(["Hello ", name, "!"], "")')
+        self._assert_expression(
+            '$"{score}/{true}/{undefined}"',
             'GMRuntime.gml_string_join([score, "/", true, "/", '
             'GMRuntime.gml_undefined()], "")',
         )
 
     def test_transpiles_multiple_template_expressions_and_accessors(self):
-        self.assertEqual(
-            transpile_gml_expression(
-                '$"Score {score + bonus}; first {_values[| 0]}"'
-            ),
+        self._assert_expression(
+            '$"Score {score + bonus}; first {_values[| 0]}"',
             'GMRuntime.gml_string_join(["Score ", '
             'GMRuntime.gml_add(score, bonus), "; first ", '
             'GMRuntime.gml_ds_list_find_value(_values, 0)], "")',
         )
 
     def test_transpiles_nested_template_and_struct_expressions(self):
-        self.assertEqual(
-            transpile_gml_expression('$"Outer {$"inner {value}"}"'),
+        self._assert_expression(
+            '$"Outer {$"inner {value}"}"',
             'GMRuntime.gml_string_join(["Outer ", '
             'GMRuntime.gml_string_join(["inner ", value], "")], "")',
         )
-        self.assertEqual(
-            transpile_gml_expression('$"Struct {({value: score}).value}"'),
+        self._assert_expression(
+            '$"Struct {({value: score}).value}"',
             'GMRuntime.gml_string_join(["Struct ", '
             'GMRuntime.gml_selector_get((GMRuntime.gml_struct({"value": score})), '
             '"value")], "")',
         )
 
     def test_preserves_template_string_escapes(self):
-        self.assertEqual(
-            transpile_gml_expression(
-                r'$"Use \{literal\} and \"quotes\": {value}\n"'
-            ),
+        self._assert_expression(
+            r'$"Use \{literal\} and \"quotes\": {value}\n"',
             r'GMRuntime.gml_string_join(["Use {literal} and \"quotes\": ", '
             r'value, "\n"], "")',
         )
 
     def test_decodes_gamemaker_template_string_character_escapes(self):
-        self.assertEqual(
-            transpile_gml_expression(
-                r'$"unicode=\u61; emoji=\u1F600; hex=\x41; octal=\101; vertical=\v"'
-            ),
+        self._assert_expression(
+            r'$"unicode=\u61; emoji=\u1F600; hex=\x41; octal=\101; vertical=\v"',
             r'"unicode=a; emoji=\ud83d\ude00; hex=A; octal=A; vertical=\u000b"',
         )
-        self.assertEqual(
-            transpile_gml_expression(r'$"\u61a"'),
-            r'"\u061a"',
-        )
-        self.assertEqual(
-            transpile_gml_expression(r'$"\1234"'),
-            '"S4"',
-        )
-        self.assertEqual(
-            transpile_gml_expression(r'$"\q"'),
-            '"q"',
-        )
+        self._assert_expression(r'$"\u61a"', r'"\u061a"')
+        self._assert_expression(r'$"\1234"', '"S4"')
+        self._assert_expression(r'$"\q"', '"q"')
 
     def test_rejects_invalid_gamemaker_template_string_escapes(self):
         cases = (
@@ -473,11 +410,8 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
         )
 
     def test_template_strings_allow_newlines_only_inside_expressions(self):
-        self.assertEqual(
-            transpile_gml_code(
-                'var message = $"Result {\nvalue + 1\n}";',
-                indent="",
-            ),
+        self._assert_code(
+            'var message = $"Result {\nvalue + 1\n}";',
             'var message = GMRuntime.gml_string_join(["Result ", '
             'GMRuntime.gml_add(value, 1)], "")',
         )
@@ -488,13 +422,13 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             transpile_gml_expression('$"bad\ntext"')
 
     def test_template_string_expressions_support_comments_with_braces(self):
-        self.assertEqual(
-            transpile_gml_expression('$"Value {1 /* ignored } */ + 2}"'),
+        self._assert_expression(
+            '$"Value {1 /* ignored } */ + 2}"',
             'GMRuntime.gml_string_join(["Value ", '
             'GMRuntime.gml_add(1, 2)], "")',
         )
-        self.assertEqual(
-            transpile_gml_expression('$"Value {1 // ignored }\n + 2}"'),
+        self._assert_expression(
+            '$"Value {1 // ignored }\n + 2}"',
             'GMRuntime.gml_string_join(["Value ", '
             'GMRuntime.gml_add(1, 2)], "")',
         )
@@ -518,11 +452,8 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
         )
 
     def test_template_string_target_expressions_are_evaluated_once(self):
-        self.assertEqual(
-            transpile_gml_code(
-                'inventory[? $"key {next_key()}"] += 1;',
-                indent="",
-            ),
+        self._assert_code(
+            'inventory[? $"key {next_key()}"] += 1;',
             'var _gml_map_key_0 = GMRuntime.gml_string_join(["key ", '
             'GMRuntime.gml_call_named("next_key", [], self, other)], "")\n'
             'GMRuntime.gml_ds_map_set(inventory, _gml_map_key_0, '
@@ -546,128 +477,71 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             transpile_gml_expression('$"value {name +}"')
 
     def test_transpiles_logical_operators(self):
-        self.assertEqual(
-            transpile_gml_expression("a && !b || c"),
+        self._assert_expression(
+            "a && !b || c",
             "GMRuntime.gml_bool(a) and not GMRuntime.gml_bool(b) or GMRuntime.gml_bool(c)",
         )
-        self.assertEqual(
-            transpile_gml_expression("a and not b or c"),
+        self._assert_expression(
+            "a and not b or c",
             "GMRuntime.gml_bool(a) and not GMRuntime.gml_bool(b) or GMRuntime.gml_bool(c)",
         )
-        self.assertEqual(
-            transpile_gml_expression("a ^^ b"),
-            "GMRuntime.gml_bool(a) != GMRuntime.gml_bool(b)",
-        )
+        self._assert_expression("a ^^ b", "GMRuntime.gml_bool(a) != GMRuntime.gml_bool(b)")
 
     def test_transpiles_div_and_mod(self):
-        self.assertEqual(
-            transpile_gml_expression("score div 10"),
-            "GMRuntime.gml_int_div(score, 10)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("score mod 3"),
-            "GMRuntime.gml_mod(score, 3)",
-        )
+        self._assert_expression("score div 10", "GMRuntime.gml_int_div(score, 10)")
+        self._assert_expression("score mod 3", "GMRuntime.gml_mod(score, 3)")
 
     def test_transpiles_runtime_safe_real_division(self):
-        self.assertEqual(
-            transpile_gml_expression("5 / 2"),
-            "GMRuntime.gml_div(5, 2)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("1 / 0"),
-            "GMRuntime.gml_div(1, 0)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("a / b + c"),
-            "GMRuntime.gml_add(GMRuntime.gml_div(a, b), c)",
-        )
+        self._assert_expression("5 / 2", "GMRuntime.gml_div(5, 2)")
+        self._assert_expression("1 / 0", "GMRuntime.gml_div(1, 0)")
+        self._assert_expression("a / b + c", "GMRuntime.gml_add(GMRuntime.gml_div(a, b), c)")
 
     def test_transpiles_invalid_numeric_results_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression("0 / 0"),
-            "GMRuntime.gml_div(0, 0)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("sqrt(-1)"),
-            "GMRuntime.gml_sqrt(-1)",
-        )
+        self._assert_expression("0 / 0", "GMRuntime.gml_div(0, 0)")
+        self._assert_expression("sqrt(-1)", "GMRuntime.gml_sqrt(-1)")
 
     def test_transpiles_integer_division_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression("5 div 2"),
-            "GMRuntime.gml_int_div(5, 2)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("int64(5) / int64(2)"),
+        self._assert_expression("5 div 2", "GMRuntime.gml_int_div(5, 2)")
+        self._assert_expression(
+            "int64(5) / int64(2)",
             "GMRuntime.gml_div(GMRuntime.gml_int64(5), GMRuntime.gml_int64(2))",
         )
-        self.assertEqual(
-            transpile_gml_expression("int64(5) div int64(2)"),
+        self._assert_expression(
+            "int64(5) div int64(2)",
             "GMRuntime.gml_int_div(GMRuntime.gml_int64(5), GMRuntime.gml_int64(2))",
         )
-        self.assertEqual(
-            transpile_gml_expression("a div b + c"),
-            "GMRuntime.gml_add(GMRuntime.gml_int_div(a, b), c)",
-        )
+        self._assert_expression("a div b + c", "GMRuntime.gml_add(GMRuntime.gml_int_div(a, b), c)")
 
     def test_transpiles_dynamic_arithmetic_through_runtime(self):
-        self.assertEqual(transpile_gml_expression("a + b"), "GMRuntime.gml_add(a, b)")
-        self.assertEqual(transpile_gml_expression("a - b"), "GMRuntime.gml_sub(a, b)")
-        self.assertEqual(transpile_gml_expression("a * b"), "GMRuntime.gml_mul(a, b)")
-        self.assertEqual(transpile_gml_expression("a % b"), "GMRuntime.gml_mod(a, b)")
+        self._assert_expression("a + b", "GMRuntime.gml_add(a, b)")
+        self._assert_expression("a - b", "GMRuntime.gml_sub(a, b)")
+        self._assert_expression("a * b", "GMRuntime.gml_mul(a, b)")
+        self._assert_expression("a % b", "GMRuntime.gml_mod(a, b)")
 
     def test_transpiles_string_concatenation_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression('"hello" + " world"'),
-            'GMRuntime.gml_add("hello", " world")',
-        )
-        self.assertEqual(
-            transpile_gml_expression('score + " pts"'),
-            'GMRuntime.gml_add(score, " pts")',
-        )
-        self.assertEqual(
-            transpile_gml_expression('"Score: " + string(score)'),
+        self._assert_expression('"hello" + " world"', 'GMRuntime.gml_add("hello", " world")')
+        self._assert_expression('score + " pts"', 'GMRuntime.gml_add(score, " pts")')
+        self._assert_expression(
+            '"Score: " + string(score)',
             'GMRuntime.gml_add("Score: ", GMRuntime.gml_string(score))',
         )
 
     def test_transpiles_infinity_and_nan_constants(self):
-        self.assertEqual(transpile_gml_expression("infinity"), "INF")
-        self.assertEqual(transpile_gml_expression("NaN"), "NAN")
-        self.assertEqual(transpile_gml_expression("pi"), "PI")
+        self._assert_expression("infinity", "INF")
+        self._assert_expression("NaN", "NAN")
+        self._assert_expression("pi", "PI")
 
     def test_transpiles_nan_as_numeric_runtime_value(self):
-        self.assertEqual(transpile_gml_expression("nan"), "NAN")
-        self.assertEqual(
-            transpile_gml_expression("NaN + 1"),
-            "GMRuntime.gml_add(NAN, 1)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("is_numeric(NaN)"),
-            "GMRuntime.is_numeric(NAN)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("is_real(NaN)"),
-            "GMRuntime.is_real(NAN)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("real(NaN)"),
-            "GMRuntime.gml_real(NAN)",
-        )
+        self._assert_expression("nan", "NAN")
+        self._assert_expression("NaN + 1", "GMRuntime.gml_add(NAN, 1)")
+        self._assert_expression("is_numeric(NaN)", "GMRuntime.is_numeric(NAN)")
+        self._assert_expression("is_real(NaN)", "GMRuntime.is_real(NAN)")
+        self._assert_expression("real(NaN)", "GMRuntime.gml_real(NAN)")
 
     def test_preserves_infinity_equality_cases(self):
-        self.assertEqual(
-            transpile_gml_expression("infinity == infinity"),
-            "INF == INF",
-        )
-        self.assertEqual(
-            transpile_gml_expression("infinity == NaN"),
-            "GMRuntime.gml_eq(INF, NAN)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("infinity == undefined"),
-            "GMRuntime.gml_eq(INF, GMRuntime.gml_undefined())",
-        )
+        self._assert_expression("infinity == infinity", "INF == INF")
+        self._assert_expression("infinity == NaN", "GMRuntime.gml_eq(INF, NAN)")
+        self._assert_expression("infinity == undefined", "GMRuntime.gml_eq(INF, GMRuntime.gml_undefined())")
 
     def test_special_equality_table_cells(self):
         cases = (
@@ -690,470 +564,251 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
                 self.assertEqual(transpile_gml_expression(source), expected)
 
     def test_nan_equality_uses_runtime_type_table(self):
-        self.assertEqual(
-            transpile_gml_expression("NaN == NaN"),
-            "GMRuntime.gml_eq(NAN, NAN)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("NaN != NaN"),
-            "GMRuntime.gml_ne(NAN, NAN)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("array_equals([NaN], [NaN])"),
-            "GMRuntime.gml_array_equals([NAN], [NAN])",
-        )
-        self.assertEqual(
-            transpile_gml_expression("array_push(items, 2, 3)"),
-            "GMRuntime.gml_array_push(items, [2, 3])",
-        )
+        self._assert_expression("NaN == NaN", "GMRuntime.gml_eq(NAN, NAN)")
+        self._assert_expression("NaN != NaN", "GMRuntime.gml_ne(NAN, NAN)")
+        self._assert_expression("array_equals([NaN], [NaN])", "GMRuntime.gml_array_equals([NAN], [NAN])")
+        self._assert_expression("array_push(items, 2, 3)", "GMRuntime.gml_array_push(items, [2, 3])")
 
     def test_undefined_equality_uses_runtime_type_table(self):
-        self.assertEqual(
-            transpile_gml_expression("undefined == undefined"),
+        self._assert_expression(
+            "undefined == undefined",
             "GMRuntime.gml_eq(GMRuntime.gml_undefined(), GMRuntime.gml_undefined())",
         )
-        self.assertEqual(
-            transpile_gml_expression("undefined == NaN"),
-            "GMRuntime.gml_eq(GMRuntime.gml_undefined(), NAN)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("undefined != infinity"),
-            "GMRuntime.gml_ne(GMRuntime.gml_undefined(), INF)",
-        )
+        self._assert_expression("undefined == NaN", "GMRuntime.gml_eq(GMRuntime.gml_undefined(), NAN)")
+        self._assert_expression("undefined != infinity", "GMRuntime.gml_ne(GMRuntime.gml_undefined(), INF)")
 
     def test_transpiles_single_equals_as_expression_equality(self):
-        self.assertEqual(
-            transpile_gml_expression("faster = true"),
-            "GMRuntime.gml_eq(faster, true)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("1 = 1"),
-            "1 == 1",
-        )
+        self._assert_expression("faster = true", "GMRuntime.gml_eq(faster, true)")
+        self._assert_expression("1 = 1", "1 == 1")
 
     def test_transpiles_reference_equality_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression("items == other_items"),
-            "GMRuntime.gml_eq(items, other_items)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("items != other_items"),
-            "GMRuntime.gml_ne(items, other_items)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("{a: 1} == {a: 1}"),
+        self._assert_expression("items == other_items", "GMRuntime.gml_eq(items, other_items)")
+        self._assert_expression("items != other_items", "GMRuntime.gml_ne(items, other_items)")
+        self._assert_expression(
+            "{a: 1} == {a: 1}",
             'GMRuntime.gml_eq(GMRuntime.gml_struct({"a": 1}), GMRuntime.gml_struct({"a": 1}))',
         )
 
     def test_transpiles_infinity_variable_functions(self):
-        self.assertEqual(
-            transpile_gml_expression("is_infinity(infinity)"),
-            "GMRuntime.is_infinity(INF)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("is_infinity(-infinity)"),
-            "GMRuntime.is_infinity(-INF)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("is_infinity(1)"),
-            "GMRuntime.is_infinity(1)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("typeof(infinity)"),
-            "GMRuntime.gml_typeof(INF)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("string(infinity)"),
-            "GMRuntime.gml_string(INF)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("bool(infinity)"),
-            "GMRuntime.gml_bool(INF)",
-        )
+        self._assert_expression("is_infinity(infinity)", "GMRuntime.is_infinity(INF)")
+        self._assert_expression("is_infinity(-infinity)", "GMRuntime.is_infinity(-INF)")
+        self._assert_expression("is_infinity(1)", "GMRuntime.is_infinity(1)")
+        self._assert_expression("typeof(infinity)", "GMRuntime.gml_typeof(INF)")
+        self._assert_expression("string(infinity)", "GMRuntime.gml_string(INF)")
+        self._assert_expression("bool(infinity)", "GMRuntime.gml_bool(INF)")
 
     def test_transpiles_shared_value_helpers(self):
-        self.assertEqual(
-            transpile_gml_expression("undefined"),
-            "GMRuntime.gml_undefined()",
-        )
-        self.assertEqual(
-            transpile_gml_expression("is_undefined(undefined)"),
-            "GMRuntime.is_undefined(GMRuntime.gml_undefined())",
-        )
-        self.assertEqual(
-            transpile_gml_expression("is_nan(NaN)"),
-            "GMRuntime.is_nan_value(NAN)",
-        )
+        self._assert_expression("undefined", "GMRuntime.gml_undefined()")
+        self._assert_expression("is_undefined(undefined)", "GMRuntime.is_undefined(GMRuntime.gml_undefined())")
+        self._assert_expression("is_nan(NaN)", "GMRuntime.is_nan_value(NAN)")
 
     def test_transpiles_pointer_values_and_helpers(self):
-        self.assertEqual(
-            transpile_gml_expression("noone"),
-            "GMRuntime.gml_instance_noone()",
-        )
-        self.assertEqual(
-            transpile_gml_expression("pointer_null"),
-            "GMRuntime.gml_pointer_null()",
-        )
-        self.assertEqual(
-            transpile_gml_expression("pointer_invalid"),
-            "GMRuntime.gml_pointer_invalid()",
-        )
-        self.assertEqual(transpile_gml_expression("ptr(0)"), "GMRuntime.gml_ptr(0)")
-        self.assertEqual(
-            transpile_gml_expression("is_ptr(pointer_null)"),
-            "GMRuntime.is_ptr(GMRuntime.gml_pointer_null())",
-        )
-        self.assertEqual(
-            transpile_gml_expression("is_ptr(pointer_invalid)"),
-            "GMRuntime.is_ptr(GMRuntime.gml_pointer_invalid())",
-        )
-        self.assertEqual(
-            transpile_gml_expression('handle_parse("ref ds_list 1")'),
-            'GMRuntime.gml_handle_parse("ref ds_list 1")',
-        )
-        self.assertEqual(
-            transpile_gml_expression('is_handle(handle_parse("ref ds_list 1"))'),
+        self._assert_expression("noone", "GMRuntime.gml_instance_noone()")
+        self._assert_expression("pointer_null", "GMRuntime.gml_pointer_null()")
+        self._assert_expression("pointer_invalid", "GMRuntime.gml_pointer_invalid()")
+        self._assert_expression("ptr(0)", "GMRuntime.gml_ptr(0)")
+        self._assert_expression("is_ptr(pointer_null)", "GMRuntime.is_ptr(GMRuntime.gml_pointer_null())")
+        self._assert_expression("is_ptr(pointer_invalid)", "GMRuntime.is_ptr(GMRuntime.gml_pointer_invalid())")
+        self._assert_expression('handle_parse("ref ds_list 1")', 'GMRuntime.gml_handle_parse("ref ds_list 1")')
+        self._assert_expression(
+            'is_handle(handle_parse("ref ds_list 1"))',
             'GMRuntime.is_handle(GMRuntime.gml_handle_parse("ref ds_list 1"))',
         )
-        self.assertEqual(
-            transpile_gml_expression('ref_create(self, "text")'),
-            'GMRuntime.gml_ref_create(self, "text")',
-        )
-        self.assertEqual(
-            transpile_gml_expression('ref_create(self, "array", 2)'),
-            'GMRuntime.gml_ref_create(self, "array", 2)',
-        )
-        self.assertEqual(
-            transpile_gml_expression('handle_parse(string(ref_create(self, "text")))'),
+        self._assert_expression('ref_create(self, "text")', 'GMRuntime.gml_ref_create(self, "text")')
+        self._assert_expression('ref_create(self, "array", 2)', 'GMRuntime.gml_ref_create(self, "array", 2)')
+        self._assert_expression(
+            'handle_parse(string(ref_create(self, "text")))',
             'GMRuntime.gml_handle_parse(GMRuntime.gml_string(GMRuntime.gml_ref_create(self, "text")))',
         )
-        self.assertEqual(
-            transpile_gml_expression("typeof(pointer_null)"),
-            "GMRuntime.gml_typeof(GMRuntime.gml_pointer_null())",
-        )
+        self._assert_expression("typeof(pointer_null)", "GMRuntime.gml_typeof(GMRuntime.gml_pointer_null())")
 
     def test_pointer_equality_uses_runtime_type_table(self):
-        self.assertEqual(
-            transpile_gml_expression("pointer_null == pointer_null"),
+        self._assert_expression(
+            "pointer_null == pointer_null",
             "GMRuntime.gml_eq(GMRuntime.gml_pointer_null(), GMRuntime.gml_pointer_null())",
         )
-        self.assertEqual(
-            transpile_gml_expression("pointer_invalid != pointer_null"),
+        self._assert_expression(
+            "pointer_invalid != pointer_null",
             "GMRuntime.gml_ne(GMRuntime.gml_pointer_invalid(), GMRuntime.gml_pointer_null())",
         )
-        self.assertEqual(
-            transpile_gml_expression("instance_id != noone"),
-            "GMRuntime.gml_ne(instance_id, GMRuntime.gml_instance_noone())",
-        )
+        self._assert_expression("instance_id != noone", "GMRuntime.gml_ne(instance_id, GMRuntime.gml_instance_noone())")
 
     def test_pointer_operations_stay_on_runtime_checked_paths(self):
-        self.assertEqual(
-            transpile_gml_expression("pointer_null + 1"),
-            "GMRuntime.gml_add(GMRuntime.gml_pointer_null(), 1)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("pointer_null & 1"),
-            "GMRuntime.gml_bit_and(GMRuntime.gml_pointer_null(), 1)",
-        )
+        self._assert_expression("pointer_null + 1", "GMRuntime.gml_add(GMRuntime.gml_pointer_null(), 1)")
+        self._assert_expression("pointer_null & 1", "GMRuntime.gml_bit_and(GMRuntime.gml_pointer_null(), 1)")
 
     def test_undefined_conditions_use_gml_truthiness(self):
-        self.assertEqual(
-            transpile_gml_code("if undefined begin score = 1; end", indent=""),
+        self._assert_code(
+            "if undefined begin score = 1; end",
             "if GMRuntime.gml_bool(GMRuntime.gml_undefined()):\n\tscore = 1",
         )
 
     def test_transpiles_nan_type_helpers(self):
-        self.assertEqual(
-            transpile_gml_expression("typeof(NaN)"),
-            "GMRuntime.gml_typeof(NAN)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("is_nan(NaN)"),
-            "GMRuntime.is_nan_value(NAN)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("is_nan(0)"),
-            "GMRuntime.is_nan_value(0)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("is_nan(int64(0))"),
-            "GMRuntime.is_nan_value(GMRuntime.gml_int64(0))",
-        )
+        self._assert_expression("typeof(NaN)", "GMRuntime.gml_typeof(NAN)")
+        self._assert_expression("is_nan(NaN)", "GMRuntime.is_nan_value(NAN)")
+        self._assert_expression("is_nan(0)", "GMRuntime.is_nan_value(0)")
+        self._assert_expression("is_nan(int64(0))", "GMRuntime.is_nan_value(GMRuntime.gml_int64(0))")
 
     def test_transpiles_boolean_value_helpers(self):
-        self.assertEqual(transpile_gml_expression("true"), "true")
-        self.assertEqual(transpile_gml_expression("false"), "false")
-        self.assertEqual(
-            transpile_gml_expression("bool(0.5)"),
-            "GMRuntime.gml_bool(0.5)",
-        )
-        self.assertEqual(
-            transpile_gml_expression('bool(handle_parse("ref ds_list 1"))'),
+        self._assert_expression("true", "true")
+        self._assert_expression("false", "false")
+        self._assert_expression("bool(0.5)", "GMRuntime.gml_bool(0.5)")
+        self._assert_expression(
+            'bool(handle_parse("ref ds_list 1"))',
             'GMRuntime.gml_bool(GMRuntime.gml_handle_parse("ref ds_list 1"))',
         )
-        self.assertEqual(
-            transpile_gml_expression("is_bool(true)"),
-            "GMRuntime.is_bool(true)",
-        )
+        self._assert_expression("is_bool(true)", "GMRuntime.is_bool(true)")
 
     def test_transpiles_real_number_conversion_helpers(self):
-        self.assertEqual(transpile_gml_expression("real(score)"), "GMRuntime.gml_real(score)")
-        self.assertEqual(transpile_gml_expression('real("0x00F")'), 'GMRuntime.gml_real("0x00F")')
-        self.assertEqual(
-            transpile_gml_expression('real(handle_parse("ref ds_list 1"))'),
+        self._assert_expression("real(score)", "GMRuntime.gml_real(score)")
+        self._assert_expression('real("0x00F")', 'GMRuntime.gml_real("0x00F")')
+        self._assert_expression(
+            'real(handle_parse("ref ds_list 1"))',
             'GMRuntime.gml_real(GMRuntime.gml_handle_parse("ref ds_list 1"))',
         )
-        self.assertEqual(transpile_gml_expression("int64(score)"), "GMRuntime.gml_int64(score)")
-        self.assertEqual(transpile_gml_expression('int64("42")'), 'GMRuntime.gml_int64("42")')
-        self.assertEqual(
-            transpile_gml_expression("int64(pointer_null)"),
-            "GMRuntime.gml_int64(GMRuntime.gml_pointer_null())",
-        )
-        self.assertEqual(transpile_gml_expression("is_real(score)"), "GMRuntime.is_real(score)")
-        self.assertEqual(transpile_gml_expression("is_numeric(true)"), "GMRuntime.is_numeric(true)")
-        self.assertEqual(transpile_gml_expression("is_int32(score)"), "GMRuntime.is_int32(score)")
-        self.assertEqual(transpile_gml_expression("is_int32(2147483647)"), "GMRuntime.is_int32(2147483647)")
-        self.assertEqual(transpile_gml_expression("is_int32(2147483648)"), "GMRuntime.is_int32(2147483648)")
-        self.assertEqual(
-            transpile_gml_expression("is_numeric(int64(score))"),
-            "GMRuntime.is_numeric(GMRuntime.gml_int64(score))",
-        )
-        self.assertEqual(
-            transpile_gml_expression("is_int64(int64(score))"),
-            "GMRuntime.is_int64(GMRuntime.gml_int64(score))",
-        )
-        self.assertEqual(
-            transpile_gml_expression("is_int64(int64(2147483648))"),
-            "GMRuntime.is_int64(GMRuntime.gml_int64(2147483648))",
-        )
-        self.assertEqual(
-            transpile_gml_expression("int64(score) + int64(delta)"),
+        self._assert_expression("int64(score)", "GMRuntime.gml_int64(score)")
+        self._assert_expression('int64("42")', 'GMRuntime.gml_int64("42")')
+        self._assert_expression("int64(pointer_null)", "GMRuntime.gml_int64(GMRuntime.gml_pointer_null())")
+        self._assert_expression("is_real(score)", "GMRuntime.is_real(score)")
+        self._assert_expression("is_numeric(true)", "GMRuntime.is_numeric(true)")
+        self._assert_expression("is_int32(score)", "GMRuntime.is_int32(score)")
+        self._assert_expression("is_int32(2147483647)", "GMRuntime.is_int32(2147483647)")
+        self._assert_expression("is_int32(2147483648)", "GMRuntime.is_int32(2147483648)")
+        self._assert_expression("is_numeric(int64(score))", "GMRuntime.is_numeric(GMRuntime.gml_int64(score))")
+        self._assert_expression("is_int64(int64(score))", "GMRuntime.is_int64(GMRuntime.gml_int64(score))")
+        self._assert_expression("is_int64(int64(2147483648))", "GMRuntime.is_int64(GMRuntime.gml_int64(2147483648))")
+        self._assert_expression(
+            "int64(score) + int64(delta)",
             "GMRuntime.gml_add(GMRuntime.gml_int64(score), GMRuntime.gml_int64(delta))",
         )
-        self.assertEqual(transpile_gml_expression('ptr("42")'), 'GMRuntime.gml_ptr("42")')
-        self.assertEqual(
-            transpile_gml_expression('ptr(int64("42"))'),
-            'GMRuntime.gml_ptr(GMRuntime.gml_int64("42"))',
-        )
+        self._assert_expression('ptr("42")', 'GMRuntime.gml_ptr("42")')
+        self._assert_expression('ptr(int64("42"))', 'GMRuntime.gml_ptr(GMRuntime.gml_int64("42"))')
 
     def test_transpiles_string_value_helpers(self):
-        self.assertEqual(transpile_gml_expression('string("abc")'), 'GMRuntime.gml_string("abc")')
-        self.assertEqual(transpile_gml_expression('typeof("abc")'), 'GMRuntime.gml_typeof("abc")')
-        self.assertEqual(transpile_gml_expression('is_string("abc")'), 'GMRuntime.is_string("abc")')
+        self._assert_expression('string("abc")', 'GMRuntime.gml_string("abc")')
+        self._assert_expression('typeof("abc")', 'GMRuntime.gml_typeof("abc")')
+        self._assert_expression('is_string("abc")', 'GMRuntime.is_string("abc")')
 
     def test_transpiles_string_length(self):
-        self.assertEqual(
-            transpile_gml_expression("string_length(s)"),
-            "GMRuntime.gml_string_length(s)",
-        )
+        self._assert_expression("string_length(s)", "GMRuntime.gml_string_length(s)")
 
     def test_transpiles_string_byte_length(self):
-        self.assertEqual(
-            transpile_gml_expression("string_byte_length(s)"),
-            "GMRuntime.gml_string_byte_length(s)",
-        )
+        self._assert_expression("string_byte_length(s)", "GMRuntime.gml_string_byte_length(s)")
 
     def test_transpiles_string_char_at(self):
-        self.assertEqual(
-            transpile_gml_expression('string_char_at(s, 1)'),
-            'GMRuntime.gml_string_char_at(s, 1)',
-        )
+        self._assert_expression('string_char_at(s, 1)', 'GMRuntime.gml_string_char_at(s, 1)')
 
     def test_transpiles_string_ord_at(self):
-        self.assertEqual(
-            transpile_gml_expression('string_ord_at(s, 1)'),
-            'GMRuntime.gml_string_ord_at(s, 1)',
-        )
+        self._assert_expression('string_ord_at(s, 1)', 'GMRuntime.gml_string_ord_at(s, 1)')
 
     def test_transpiles_string_hash_to_newline(self):
-        self.assertEqual(
-            transpile_gml_expression('string_hash_to_newline("a#b")'),
-            'GMRuntime.gml_string_hash_to_newline("a#b")',
-        )
+        self._assert_expression('string_hash_to_newline("a#b")', 'GMRuntime.gml_string_hash_to_newline("a#b")')
 
     def test_transpiles_string_copy(self):
-        self.assertEqual(
-            transpile_gml_expression('string_copy(s, 1, 3)'),
-            'GMRuntime.gml_string_copy(s, 1, 3)',
-        )
+        self._assert_expression('string_copy(s, 1, 3)', 'GMRuntime.gml_string_copy(s, 1, 3)')
 
     def test_transpiles_string_pos(self):
-        self.assertEqual(
-            transpile_gml_expression('string_pos("x", s)'),
-            'GMRuntime.gml_string_pos("x", s)',
-        )
+        self._assert_expression('string_pos("x", s)', 'GMRuntime.gml_string_pos("x", s)')
 
     def test_transpiles_string_replace(self):
-        self.assertEqual(
-            transpile_gml_expression('string_replace(s, "a", "b")'),
-            'GMRuntime.gml_string_replace(s, "a", "b")',
-        )
+        self._assert_expression('string_replace(s, "a", "b")', 'GMRuntime.gml_string_replace(s, "a", "b")')
 
     def test_transpiles_string_replace_all(self):
-        self.assertEqual(
-            transpile_gml_expression('string_replace_all(s, "a", "b")'),
-            'GMRuntime.gml_string_replace_all(s, "a", "b")',
-        )
+        self._assert_expression('string_replace_all(s, "a", "b")', 'GMRuntime.gml_string_replace_all(s, "a", "b")')
 
     def test_transpiles_string_delete(self):
-        self.assertEqual(
-            transpile_gml_expression('string_delete(s, 1, 3)'),
-            'GMRuntime.gml_string_delete(s, 1, 3)',
-        )
+        self._assert_expression('string_delete(s, 1, 3)', 'GMRuntime.gml_string_delete(s, 1, 3)')
 
     def test_transpiles_string_insert(self):
-        self.assertEqual(
-            transpile_gml_expression('string_insert("x", s, 1)'),
-            'GMRuntime.gml_string_insert("x", s, 1)',
-        )
+        self._assert_expression('string_insert("x", s, 1)', 'GMRuntime.gml_string_insert("x", s, 1)')
 
     def test_transpiles_string_lower(self):
-        self.assertEqual(
-            transpile_gml_expression('string_lower(s)'),
-            'GMRuntime.gml_string_lower(s)',
-        )
+        self._assert_expression('string_lower(s)', 'GMRuntime.gml_string_lower(s)')
 
     def test_transpiles_string_upper(self):
-        self.assertEqual(
-            transpile_gml_expression('string_upper(s)'),
-            'GMRuntime.gml_string_upper(s)',
-        )
+        self._assert_expression('string_upper(s)', 'GMRuntime.gml_string_upper(s)')
 
     def test_transpiles_string_trim(self):
-        self.assertEqual(
-            transpile_gml_expression('string_trim(s)'),
-            'GMRuntime.gml_string_trim(s)',
-        )
+        self._assert_expression('string_trim(s)', 'GMRuntime.gml_string_trim(s)')
 
     def test_transpiles_string_repeat(self):
-        self.assertEqual(
-            transpile_gml_expression('string_repeat(s, 3)'),
-            'GMRuntime.gml_string_repeat(s, 3)',
-        )
+        self._assert_expression('string_repeat(s, 3)', 'GMRuntime.gml_string_repeat(s, 3)')
 
     def test_transpiles_string_digits(self):
-        self.assertEqual(
-            transpile_gml_expression('string_digits(s)'),
-            'GMRuntime.gml_string_digits(s)',
-        )
+        self._assert_expression('string_digits(s)', 'GMRuntime.gml_string_digits(s)')
 
     def test_transpiles_string_letters(self):
-        self.assertEqual(
-            transpile_gml_expression('string_letters(s)'),
-            'GMRuntime.gml_string_letters(s)',
-        )
+        self._assert_expression('string_letters(s)', 'GMRuntime.gml_string_letters(s)')
 
     def test_transpiles_string_lettersdigits(self):
-        self.assertEqual(
-            transpile_gml_expression('string_lettersdigits(s)'),
-            'GMRuntime.gml_string_lettersdigits(s)',
-        )
+        self._assert_expression('string_lettersdigits(s)', 'GMRuntime.gml_string_lettersdigits(s)')
 
     def test_transpiles_string_split(self):
-        self.assertEqual(
-            transpile_gml_expression('string_split(s, ",")'),
-            'GMRuntime.gml_string_split(s, ",")',
-        )
+        self._assert_expression('string_split(s, ",")', 'GMRuntime.gml_string_split(s, ",")')
 
     def test_transpiles_string_join(self):
         # string_join(delimiter, value1, ...) joins the values after the
         # delimiter (Function_String.js string_join).
-        self.assertEqual(
-            transpile_gml_expression('string_join(",", a, 1, "b")'),
-            'GMRuntime.gml_string_join_values(",", [a, 1, "b"])',
-        )
-        self.assertEqual(
-            transpile_gml_expression('string_join(",", a)'),
-            'GMRuntime.gml_string_join_values(",", [a])',
-        )
+        self._assert_expression('string_join(",", a, 1, "b")', 'GMRuntime.gml_string_join_values(",", [a, 1, "b"])')
+        self._assert_expression('string_join(",", a)', 'GMRuntime.gml_string_join_values(",", [a])')
 
     def test_transpiles_string_format(self):
-        self.assertEqual(
-            transpile_gml_expression("string_format(score, 6, 2)"),
-            "GMRuntime.gml_string_format(score, 6, 2)",
-        )
+        self._assert_expression("string_format(score, 6, 2)", "GMRuntime.gml_string_format(score, 6, 2)")
 
     def test_transpiles_string_count_point_in_rectangle_and_array_set(self):
-        self.assertEqual(
-            transpile_gml_expression('string_count("Easy", tags)'),
-            'GMRuntime.gml_string_count("Easy", tags)',
-        )
-        self.assertEqual(
-            transpile_gml_expression("point_in_rectangle(mx, my, 40, 720, 120, 760)"),
+        self._assert_expression('string_count("Easy", tags)', 'GMRuntime.gml_string_count("Easy", tags)')
+        self._assert_expression(
+            "point_in_rectangle(mx, my, 40, 720, 120, 760)",
             "GMRuntime.gml_point_in_rectangle(mx, my, 40, 720, 120, 760)",
         )
-        self.assertEqual(
-            transpile_gml_expression("array_set(items, 2, 5)"),
-            "GMRuntime.gml_array_set_function(items, 2, 5)",
-        )
+        self._assert_expression("array_set(items, 2, 5)", "GMRuntime.gml_array_set_function(items, 2, 5)")
 
     def test_transpiles_device_mouse_buttons_and_mouse_wheel_calls(self):
-        self.assertEqual(
-            transpile_gml_expression("device_mouse_check_button_released(0, mb_left)"),
+        self._assert_expression(
+            "device_mouse_check_button_released(0, mb_left)",
             "GMRuntime.gml_device_mouse_check_button_released(0, MOUSE_BUTTON_LEFT)",
         )
-        self.assertEqual(transpile_gml_expression("mouse_wheel_up()"), "GMRuntime.gml_mouse_wheel_up()")
-        self.assertEqual(transpile_gml_expression("mouse_wheel_down()"), "GMRuntime.gml_mouse_wheel_down()")
+        self._assert_expression("mouse_wheel_up()", "GMRuntime.gml_mouse_wheel_up()")
+        self._assert_expression("mouse_wheel_down()", "GMRuntime.gml_mouse_wheel_down()")
 
     def test_transpiles_object_get_name_and_sprite_exists(self):
-        self.assertEqual(
-            transpile_gml_expression("object_get_name(object_index)"),
-            "GMRuntime.gml_object_get_name(object_index)",
-        )
-        self.assertEqual(transpile_gml_expression("sprite_exists(spr)"), "GMRuntime.gml_sprite_exists(spr)")
+        self._assert_expression("object_get_name(object_index)", "GMRuntime.gml_object_get_name(object_index)")
+        self._assert_expression("sprite_exists(spr)", "GMRuntime.gml_sprite_exists(spr)")
 
     def test_transpiles_room_set_width_and_height(self):
-        self.assertEqual(
-            transpile_gml_expression("room_set_width(level_room, blocks * 32)"),
+        self._assert_expression(
+            "room_set_width(level_room, blocks * 32)",
             "GMRuntime.gml_room_set_width(level_room, GMRuntime.gml_mul(blocks, 32))",
         )
-        self.assertEqual(
-            transpile_gml_expression("room_set_height(level_room, 768)"),
-            "GMRuntime.gml_room_set_height(level_room, 768)",
-        )
+        self._assert_expression("room_set_height(level_room, 768)", "GMRuntime.gml_room_set_height(level_room, 768)")
 
     def test_transpiles_layer_draw_depth_forcing(self):
-        self.assertEqual(
-            transpile_gml_expression("layer_force_draw_depth(true, 0)"),
-            "GMRuntime.gml_layer_force_draw_depth(true, 0)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("layer_is_draw_depth_forced()"),
-            "GMRuntime.gml_layer_is_draw_depth_forced()",
-        )
-        self.assertEqual(transpile_gml_expression("layer_get_forced_depth()"), "GMRuntime.gml_layer_get_forced_depth()")
+        self._assert_expression("layer_force_draw_depth(true, 0)", "GMRuntime.gml_layer_force_draw_depth(true, 0)")
+        self._assert_expression("layer_is_draw_depth_forced()", "GMRuntime.gml_layer_is_draw_depth_forced()")
+        self._assert_expression("layer_get_forced_depth()", "GMRuntime.gml_layer_get_forced_depth()")
 
     def test_transpiles_date_functions_and_time_zone_constants(self):
-        self.assertEqual(
-            transpile_gml_expression("date_create_datetime(2024, 2, 29, 23, 59, 59)"),
+        self._assert_expression(
+            "date_create_datetime(2024, 2, 29, 23, 59, 59)",
             "GMRuntime.gml_date_create_datetime(2024, 2, 29, 23, 59, 59)",
         )
-        self.assertEqual(
-            transpile_gml_expression("date_day_span(date_current_datetime(), d)"),
+        self._assert_expression(
+            "date_day_span(date_current_datetime(), d)",
             "GMRuntime.gml_date_day_span(GMRuntime.gml_date_current_datetime(), d)",
         )
-        self.assertEqual(transpile_gml_expression("date_set_timezone(timezone_utc)"), "GMRuntime.gml_date_set_timezone(1)")
-        self.assertEqual(transpile_gml_expression("timezone_local"), "0")
+        self._assert_expression("date_set_timezone(timezone_utc)", "GMRuntime.gml_date_set_timezone(1)")
+        self._assert_expression("timezone_local", "0")
         with self.assertRaises(GMLTranspileError):
             transpile_gml_expression("date_inc_day(d)")
 
     def test_transpiles_chr(self):
-        self.assertEqual(
-            transpile_gml_expression('chr(65)'),
-            'GMRuntime.gml_chr(65)',
-        )
+        self._assert_expression('chr(65)', 'GMRuntime.gml_chr(65)')
 
     def test_transpiles_ord(self):
-        self.assertEqual(
-            transpile_gml_expression('ord("A")'),
-            'GMRuntime.gml_ord("A")',
-        )
+        self._assert_expression('ord("A")', 'GMRuntime.gml_ord("A")')
 
     def test_transpiles_ansi_char(self):
-        self.assertEqual(
-            transpile_gml_expression('ansi_char(65)'),
-            'GMRuntime.gml_ansi_char(65)',
-        )
+        self._assert_expression('ansi_char(65)', 'GMRuntime.gml_ansi_char(65)')
 
     def test_transpiles_typeof_return_string_categories(self):
         cases = (
@@ -1179,16 +834,10 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
                 self.assertEqual(transpile_gml_expression(source), expected)
 
     def test_transpiles_nameof_function_call_syntax_without_emitting_call(self):
-        self.assertEqual(transpile_gml_expression("nameof(ds_list_create)"), '"ds_list_create"')
-        self.assertEqual(transpile_gml_expression("nameof(ds_list_create())"), '"ds_list_create"')
-        self.assertEqual(
-            transpile_gml_expression("nameof(ds_list_create(expensive()))"),
-            '"ds_list_create"',
-        )
-        self.assertEqual(
-            transpile_gml_code("name = nameof(ds_list_create(expensive()));", indent=""),
-            'name = "ds_list_create"',
-        )
+        self._assert_expression("nameof(ds_list_create)", '"ds_list_create"')
+        self._assert_expression("nameof(ds_list_create())", '"ds_list_create"')
+        self._assert_expression("nameof(ds_list_create(expensive()))", '"ds_list_create"')
+        self._assert_code("name = nameof(ds_list_create(expensive()));", 'name = "ds_list_create"')
 
     def test_transpiles_nameof_compile_time_identifiers(self):
         cases = (
@@ -1206,26 +855,22 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
                 self.assertEqual(transpile_gml_expression(source), expected)
 
     def test_transpiles_nameof_enum_member_after_declaration(self):
-        self.assertEqual(
-            transpile_gml_code("enum RAINBOW { GREEN }\nlabel = nameof(RAINBOW.GREEN)", indent=""),
+        self._assert_code(
+            "enum RAINBOW { GREEN }\nlabel = nameof(RAINBOW.GREEN)",
             'var RAINBOW = GMRuntime.gml_enum({"GREEN": 0})\nlabel = "GREEN"',
         )
 
     def test_method_function_literals_resolve_fields_through_rebound_self(self):
-        self.assertEqual(
-            transpile_gml_expression(
-                "method(scope, function() { return value; })"
-            ),
+        self._assert_expression(
+            "method(scope, function() { return value; })",
             "GMRuntime.gml_method(scope, GMRuntime.gml_receiver_method(self, "
             "func(_gml_method_self = null, _gml_method_other = null): return "
             'GMRuntime.gml_variable_instance_get(_gml_method_self, "value")))',
         )
 
     def test_method_function_literals_receive_other_from_each_invocation(self):
-        self.assertEqual(
-            transpile_gml_expression(
-                "function() { return [self, other]; }"
-            ),
+        self._assert_expression(
+            "function() { return [self, other]; }",
             "GMRuntime.gml_receiver_method(self, "
             "func(_gml_method_self = null, _gml_method_other = null): "
             "return [_gml_method_self, _gml_method_other])",
@@ -1326,15 +971,12 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
     def test_struct_literals_may_repeat_a_variable_name(self):
         # Every value is evaluated in order and the last one wins; a GDScript
         # dictionary literal cannot repeat a key.
-        self.assertEqual(
-            transpile_gml_expression("{a: 1, b: f(), a: 3, c: 4, b: 5, a: 6}"),
+        self._assert_expression(
+            "{a: 1, b: f(), a: 3, c: 4, b: 5, a: 6}",
             'GMRuntime.gml_struct_repeated_fields([{"a": 1, "b": GMRuntime.gml_call_named("f", [], self, other)}, '
             '{"a": 3, "c": 4, "b": 5}, {"a": 6}])',
         )
-        self.assertEqual(
-            transpile_gml_expression("{a: 1, b: 2}"),
-            'GMRuntime.gml_struct({"a": 1, "b": 2})',
-        )
+        self._assert_expression("{a: 1, b: 2}", 'GMRuntime.gml_struct({"a": 1, "b": 2})')
 
     def test_method_rebinding_resolves_script_asset_callable_metadata(self):
         self.assertEqual(
@@ -1364,106 +1006,73 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             transpile_gml_expression("nameof(factory()())")
 
     def test_transpiles_primitive_type_predicates(self):
-        self.assertEqual(transpile_gml_expression("is_array(items)"), "GMRuntime.is_array(items)")
-        self.assertEqual(transpile_gml_expression("is_struct(mystruct)"), "GMRuntime.is_struct(mystruct)")
-        self.assertEqual(transpile_gml_expression("is_method(callback)"), "GMRuntime.is_method(callback)")
-        self.assertEqual(transpile_gml_expression("is_callable(callback)"), "GMRuntime.is_callable(callback)")
-        self.assertEqual(
-            transpile_gml_expression("method(player, callback)"),
-            "GMRuntime.gml_method(player, callback)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("method(undefined, callback)"),
-            "GMRuntime.gml_method(self, callback)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("typeof(method(player, callback))"),
+        self._assert_expression("is_array(items)", "GMRuntime.is_array(items)")
+        self._assert_expression("is_struct(mystruct)", "GMRuntime.is_struct(mystruct)")
+        self._assert_expression("is_method(callback)", "GMRuntime.is_method(callback)")
+        self._assert_expression("is_callable(callback)", "GMRuntime.is_callable(callback)")
+        self._assert_expression("method(player, callback)", "GMRuntime.gml_method(player, callback)")
+        self._assert_expression("method(undefined, callback)", "GMRuntime.gml_method(self, callback)")
+        self._assert_expression(
+            "typeof(method(player, callback))",
             "GMRuntime.gml_typeof(GMRuntime.gml_method(player, callback))",
         )
-        self.assertEqual(
-            transpile_gml_expression('typeof(handle_parse("ref script 1"))'),
+        self._assert_expression(
+            'typeof(handle_parse("ref script 1"))',
             'GMRuntime.gml_typeof(GMRuntime.gml_handle_parse("ref script 1"))',
         )
-        self.assertEqual(
-            transpile_gml_expression("method_get_self(method(player, callback))"),
+        self._assert_expression(
+            "method_get_self(method(player, callback))",
             "GMRuntime.gml_method_get_self(GMRuntime.gml_method(player, callback))",
         )
-        self.assertEqual(
-            transpile_gml_expression("method_get_index(method(player, callback))"),
+        self._assert_expression(
+            "method_get_index(method(player, callback))",
             "GMRuntime.gml_method_get_index(GMRuntime.gml_method(player, callback))",
         )
-        self.assertEqual(
-            transpile_gml_expression("method_get_self(callback)"),
-            "GMRuntime.gml_method_get_self(callback)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("method_get_index(callback)"),
-            "GMRuntime.gml_method_get_index(callback)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("method(player, callback) == method(player, callback)"),
+        self._assert_expression("method_get_self(callback)", "GMRuntime.gml_method_get_self(callback)")
+        self._assert_expression("method_get_index(callback)", "GMRuntime.gml_method_get_index(callback)")
+        self._assert_expression(
+            "method(player, callback) == method(player, callback)",
             "GMRuntime.gml_eq(GMRuntime.gml_method(player, callback), GMRuntime.gml_method(player, callback))",
         )
-        self.assertEqual(
-            transpile_gml_expression("method(player, callback) != method(enemy, callback)"),
+        self._assert_expression(
+            "method(player, callback) != method(enemy, callback)",
             "GMRuntime.gml_ne(GMRuntime.gml_method(player, callback), GMRuntime.gml_method(enemy, callback))",
         )
-        self.assertEqual(
-            transpile_gml_expression("method_call(callback)"),
+        self._assert_expression(
+            "method_call(callback)",
             "GMRuntime.gml_method_call(callback, null, 0, null, self, other)",
         )
-        self.assertEqual(
-            transpile_gml_expression("method_call(callback, [1, 2, 3], 1, 2)"),
+        self._assert_expression(
+            "method_call(callback, [1, 2, 3], 1, 2)",
             "GMRuntime.gml_method_call(callback, [1, 2, 3], 1, 2, self, other)",
         )
-        self.assertEqual(
-            transpile_gml_expression("method_call(callback, [1, 2, 3], -1, -2)"),
+        self._assert_expression(
+            "method_call(callback, [1, 2, 3], -1, -2)",
             "GMRuntime.gml_method_call(callback, [1, 2, 3], -1, -2, self, other)",
         )
 
     def test_transpiles_bitwise_operators(self):
-        self.assertEqual(
-            transpile_gml_expression("flags & mask | 4"),
-            "GMRuntime.gml_bit_or(GMRuntime.gml_bit_and(flags, mask), 4)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("value ^ mask"),
-            "GMRuntime.gml_bit_xor(value, mask)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("value << 2"),
-            "GMRuntime.gml_shift_left(value, 2)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("value >> 1"),
-            "GMRuntime.gml_shift_right(value, 1)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("~0b0011"),
-            "GMRuntime.gml_bit_not(0b0011)",
-        )
+        self._assert_expression("flags & mask | 4", "GMRuntime.gml_bit_or(GMRuntime.gml_bit_and(flags, mask), 4)")
+        self._assert_expression("value ^ mask", "GMRuntime.gml_bit_xor(value, mask)")
+        self._assert_expression("value << 2", "GMRuntime.gml_shift_left(value, 2)")
+        self._assert_expression("value >> 1", "GMRuntime.gml_shift_right(value, 1)")
+        self._assert_expression("~0b0011", "GMRuntime.gml_bit_not(0b0011)")
 
     def test_transpiles_enum_declarations_and_member_access(self):
-        self.assertEqual(
-            transpile_gml_code("enum RAINBOW { RED, ORANGE, GREEN }\ncolour = RAINBOW.GREEN", indent=""),
+        self._assert_code(
+            "enum RAINBOW { RED, ORANGE, GREEN }\ncolour = RAINBOW.GREEN",
             'var RAINBOW = GMRuntime.gml_enum({"RED": 0, "ORANGE": 1, "GREEN": 2})\n'
             "colour = 2",
         )
-        self.assertEqual(
-            transpile_gml_code(
-                "enum ENUM_TEST { VAL = 10 }\n"
-                "enum RAINBOW { RED = 5, ORANGE = 5 * 2, VIOLET = 35 * ENUM_TEST.VAL }",
-                indent="",
-            ),
+        self._assert_code(
+            "enum ENUM_TEST { VAL = 10 }\n"
+            "enum RAINBOW { RED = 5, ORANGE = 5 * 2, VIOLET = 35 * ENUM_TEST.VAL }",
             'var ENUM_TEST = GMRuntime.gml_enum({"VAL": 10})\n'
             'var RAINBOW = GMRuntime.gml_enum({"RED": 5, "ORANGE": 10, "VIOLET": 350})',
         )
-        self.assertEqual(
-            transpile_gml_code(
-                "#macro BASE 0x10\n"
-                "enum FLAGS { A = BASE, B = int64(A << 1), C = bool(false) }",
-                indent="",
-            ),
+        self._assert_code(
+            "#macro BASE 0x10\n"
+            "enum FLAGS { A = BASE, B = int64(A << 1), C = bool(false) }",
             'var FLAGS = GMRuntime.gml_enum({"A": 16, "B": 32, "C": 0})',
         )
 
@@ -1532,13 +1141,10 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
                     transpile_gml_code(source, indent="")
 
     def test_wraps_hex_enum_values_of_two_to_the_63_or_more_to_signed_int64(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "enum MASK { ALL = 0xFFFFFFFFFFFFFFFF, TOP = $8000000000000000, LOW = 0xFF }\n"
-                "a = MASK.ALL;\n"
-                "b = MASK.TOP;",
-                indent="",
-            ),
+        self._assert_code(
+            "enum MASK { ALL = 0xFFFFFFFFFFFFFFFF, TOP = $8000000000000000, LOW = 0xFF }\n"
+            "a = MASK.ALL;\n"
+            "b = MASK.TOP;",
             'var MASK = GMRuntime.gml_enum({"ALL": -1, "TOP": (-9223372036854775807 - 1), "LOW": 255})\n'
             "a = -1\n"
             "b = (-9223372036854775807 - 1)",
@@ -1571,22 +1177,16 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
         )
 
     def test_transpiles_macro_declarations_and_configuration_overrides(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "#macro STEP 4\n"
-                "#macro DOUBLE STEP * 2\n"
-                "speed = DOUBLE + 1",
-                indent="",
-            ),
+        self._assert_code(
+            "#macro STEP 4\n"
+            "#macro DOUBLE STEP * 2\n"
+            "speed = DOUBLE + 1",
             "GMRuntime.gml_motion_set_speed(self, GMRuntime.gml_add(GMRuntime.gml_mul(4, 2), 1))",
         )
-        self.assertEqual(
-            transpile_gml_code(
-                "#macro TOTAL 1 + \\\n"
-                "2\n"
-                "score = TOTAL",
-                indent="",
-            ),
+        self._assert_code(
+            "#macro TOTAL 1 + \\\n"
+            "2\n"
+            "score = TOTAL",
             "score = GMRuntime.gml_add(1, 2)",
         )
         self.assertEqual(
@@ -1599,34 +1199,25 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             ),
             'value = "android"',
         )
-        self.assertEqual(
-            transpile_gml_code(
-                '#macro AD_ID "default"\n'
-                '#macro Android:AD_ID "android"\n'
-                "value = AD_ID",
-                indent="",
-            ),
+        self._assert_code(
+            '#macro AD_ID "default"\n'
+            '#macro Android:AD_ID "android"\n'
+            "value = AD_ID",
             'value = "default"',
         )
 
     def test_preprocessor_strips_editor_only_directives(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "#region Movement\n"
-                "speed = 4\n"
-                "#endregion\n",
-                indent="",
-            ),
+        self._assert_code(
+            "#region Movement\n"
+            "speed = 4\n"
+            "#endregion\n",
             "GMRuntime.gml_motion_set_speed(self, 4)",
         )
 
     def test_preprocessor_define_values_feed_macro_expansion(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "#define LIMIT 10\n"
-                "score = LIMIT + 2",
-                indent="",
-            ),
+        self._assert_code(
+            "#define LIMIT 10\n"
+            "score = LIMIT + 2",
             "score = GMRuntime.gml_add(10, 2)",
         )
 
@@ -1658,14 +1249,11 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             ),
             "score = 1",
         )
-        self.assertEqual(
-            transpile_gml_code(
-                "#define FEATURE_ENABLED\n"
-                "#ifdef FEATURE_ENABLED\n"
-                "score = 4\n"
-                "#endif\n",
-                indent="",
-            ),
+        self._assert_code(
+            "#define FEATURE_ENABLED\n"
+            "#ifdef FEATURE_ENABLED\n"
+            "score = 4\n"
+            "#endif\n",
             "score = 4",
         )
 
@@ -1683,16 +1271,13 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             ),
             "score = 7",
         )
-        self.assertEqual(
-            transpile_gml_code(
-                "#macro CHANNEL 'beta'\n"
-                "#if CHANNEL == 'beta' && !defined(DISABLED)\n"
-                "score = 3\n"
-                "#else\n"
-                "score = 0\n"
-                "#endif\n",
-                indent="",
-            ),
+        self._assert_code(
+            "#macro CHANNEL 'beta'\n"
+            "#if CHANNEL == 'beta' && !defined(DISABLED)\n"
+            "score = 3\n"
+            "#else\n"
+            "score = 0\n"
+            "#endif\n",
             "score = 3",
         )
         self.assertEqual(
@@ -1708,17 +1293,14 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             ),
             "score = 2",
         )
-        self.assertEqual(
-            transpile_gml_code(
-                "#define MASK $10\n"
-                "#define OFFSET -1\n"
-                "#if MASK == 0x10 && !OFFSET ^^ false\n"
-                "score = 5\n"
-                "#else\n"
-                "score = 0\n"
-                "#endif\n",
-                indent="",
-            ),
+        self._assert_code(
+            "#define MASK $10\n"
+            "#define OFFSET -1\n"
+            "#if MASK == 0x10 && !OFFSET ^^ false\n"
+            "score = 5\n"
+            "#else\n"
+            "score = 0\n"
+            "#endif\n",
             "score = 5",
         )
 
@@ -1791,11 +1373,8 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
                 indent="",
             ),
         )
-        self.assertEqual(transpile_gml_code("#macro SET_X x = 5\nSET_X;", indent=""), "position.x = 5")
-        self.assertEqual(
-            transpile_gml_code("#macro LOG show_debug_message\nLOG(\"hi\");", indent=""),
-            'GMRuntime.gml_show_debug_message("hi", [])',
-        )
+        self._assert_code("#macro SET_X x = 5\nSET_X;", "position.x = 5")
+        self._assert_code("#macro LOG show_debug_message\nLOG(\"hi\");", 'GMRuntime.gml_show_debug_message("hi", [])')
 
     def test_rejects_recursive_macros(self):
         with self.assertRaisesRegex(GMLTranspileError, "Recursive macro"):
@@ -1838,42 +1417,30 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             transpile_gml_code("enum RAINBOW { GREEN }\nRAINBOW = {}", indent="")
 
     def test_allows_enum_member_as_non_mutating_index(self):
-        self.assertEqual(
-            transpile_gml_code("enum RAINBOW { GREEN }\nitems[RAINBOW.GREEN] = 2", indent=""),
+        self._assert_code(
+            "enum RAINBOW { GREEN }\nitems[RAINBOW.GREEN] = 2",
             'var RAINBOW = GMRuntime.gml_enum({"GREEN": 0})\n'
             "GMRuntime.gml_array_set(items, 0, 2)",
         )
 
     def test_transpiles_nullish_operator(self):
-        self.assertEqual(
-            transpile_gml_expression("value ?? fallback"),
-            "value if not GMRuntime.gml_is_nullish(value) else fallback",
-        )
+        self._assert_expression("value ?? fallback", "value if not GMRuntime.gml_is_nullish(value) else fallback")
 
     def test_transpiles_ternary_operator(self):
-        self.assertEqual(
-            transpile_gml_expression("alive ? speed : 0"),
-            "speed if GMRuntime.gml_bool(alive) else 0",
-        )
+        self._assert_expression("alive ? speed : 0", "speed if GMRuntime.gml_bool(alive) else 0")
 
     def test_transpiles_calls_indexes_and_members(self):
-        self.assertEqual(
-            transpile_gml_expression("project_choose(items[index + 1], other.value)"),
+        self._assert_expression(
+            "project_choose(items[index + 1], other.value)",
             "GMRuntime.gml_call_named("
             '"project_choose", [GMRuntime.gml_array_get(items, GMRuntime.gml_add(index, 1)), '
             'GMRuntime.gml_selector_get(other, "value")], self, other)',
         )
 
     def test_parses_array_literals(self):
-        self.assertEqual(transpile_gml_expression("[]"), "[]")
-        self.assertEqual(
-            transpile_gml_expression('[1, score + 1, "ready"]'),
-            '[1, GMRuntime.gml_add(score, 1), "ready"]',
-        )
-        self.assertEqual(
-            transpile_gml_expression("[[1, 2], [3, 4]]"),
-            "[[1, 2], [3, 4]]",
-        )
+        self._assert_expression("[]", "[]")
+        self._assert_expression('[1, score + 1, "ready"]', '[1, GMRuntime.gml_add(score, 1), "ready"]')
+        self._assert_expression("[[1, 2], [3, 4]]", "[[1, 2], [3, 4]]")
 
     def test_preserves_array_literal_metadata(self):
         literal = parse_gml_expression("[1, [2]]")
@@ -1883,28 +1450,23 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
         self.assertEqual(len(literal.elements), 2)
 
     def test_parses_struct_literals(self):
-        self.assertEqual(transpile_gml_expression("{}"), "GMRuntime.gml_struct({})")
-        self.assertEqual(
-            transpile_gml_expression('{a: 10, b: "Hello World"}'),
-            'GMRuntime.gml_struct({"a": 10, "b": "Hello World"})',
-        )
-        self.assertEqual(
-            transpile_gml_expression("{d: _xx + 50, f: [10, 20], g: image_index}"),
+        self._assert_expression("{}", "GMRuntime.gml_struct({})")
+        self._assert_expression('{a: 10, b: "Hello World"}', 'GMRuntime.gml_struct({"a": 10, "b": "Hello World"})')
+        self._assert_expression(
+            "{d: _xx + 50, f: [10, 20], g: image_index}",
             'GMRuntime.gml_struct({"d": GMRuntime.gml_add(_xx, 50), '
             '"f": [10, 20], "g": image_index})',
         )
-        self.assertEqual(
-            transpile_gml_expression("{child: {value: 1}, items: [[1], [2, 3]],}"),
+        self._assert_expression(
+            "{child: {value: 1}, items: [[1], [2, 3]],}",
             'GMRuntime.gml_struct({"child": GMRuntime.gml_struct({"value": 1}), '
             '"items": [[1], [2, 3]]})',
         )
 
     def test_parses_double_quoted_struct_field_names(self):
-        self.assertEqual(
-            transpile_gml_expression(
-                r'{"display name": 1, "punctuation.!?": 2, '
-                r'"Unicode 鍵": 3, "quote\" and slash\\": 4,}'
-            ),
+        self._assert_expression(
+            r'{"display name": 1, "punctuation.!?": 2, '
+            r'"Unicode 鍵": 3, "quote\" and slash\\": 4,}',
             'GMRuntime.gml_struct({"display name": 1, "punctuation.!?": 2, '
             '"Unicode \\u9375": 3, "quote\\\" and slash\\\\": 4})',
         )
@@ -1918,11 +1480,9 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
         )
 
     def test_parses_nested_and_function_values_for_quoted_struct_fields(self):
-        self.assertEqual(
-            transpile_gml_expression(
-                '{"nested value": {"child-key": value}, '
-                '"compute!": function(input) { return input + 1; }}'
-            ),
+        self._assert_expression(
+            '{"nested value": {"child-key": value}, '
+            '"compute!": function(input) { return input + 1; }}',
             'GMRuntime.gml_struct({"nested value": '
             'GMRuntime.gml_struct({"child-key": value}), '
             '"compute!": GMRuntime.gml_receiver_method(GMRuntime.gml_undefined(), '
@@ -1944,8 +1504,8 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
                 with self.assertRaisesRegex(GMLTranspileError, message):
                     transpile_gml_expression(source)
 
-        self.assertEqual(
-            transpile_gml_expression('{identifier_shorthand, "quoted": value,}'),
+        self._assert_expression(
+            '{identifier_shorthand, "quoted": value,}',
             'GMRuntime.gml_struct({"identifier_shorthand": '
             'identifier_shorthand, "quoted": value})',
         )
@@ -1964,14 +1524,14 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
         )
 
     def test_struct_literal_initializers_do_not_see_prior_fields(self):
-        self.assertEqual(
-            transpile_gml_expression("{a: 10, b: 10, c: a + b}"),
+        self._assert_expression(
+            "{a: 10, b: 10, c: a + b}",
             'GMRuntime.gml_struct({"a": 10, "b": 10, "c": GMRuntime.gml_add(a, b)})',
         )
 
     def test_parses_function_literals_inside_structs(self):
-        self.assertEqual(
-            transpile_gml_expression("{apply: function(a, b) { return a + b; }}"),
+        self._assert_expression(
+            "{apply: function(a, b) { return a + b; }}",
             'GMRuntime.gml_struct({"apply": GMRuntime.gml_receiver_method('
             "GMRuntime.gml_undefined(), func(_gml_method_self = null, "
             "_gml_method_other = null, a = null, b = null):\n"
@@ -1980,16 +1540,16 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             "\treturn GMRuntime.gml_add(a, b)\n"
             ")})",
         )
-        self.assertEqual(
-            transpile_gml_expression('string({toString: function() { return "ok"; }})'),
+        self._assert_expression(
+            'string({toString: function() { return "ok"; }})',
             'GMRuntime.gml_string(GMRuntime.gml_struct({"toString": '
             "GMRuntime.gml_receiver_method(GMRuntime.gml_undefined(), "
             'func(_gml_method_self = null, _gml_method_other = null): return "ok")}))',
         )
 
     def test_function_literals_preserve_optional_defaults(self):
-        self.assertEqual(
-            transpile_gml_expression("function(a, b = 90) { return b; }"),
+        self._assert_expression(
+            "function(a, b = 90) { return b; }",
             "GMRuntime.gml_receiver_method(self, func(_gml_method_self = null, "
             "_gml_method_other = null, a = null, b = null):\n"
             "\tif a == null: a = GMRuntime.gml_undefined()\n"
@@ -1997,8 +1557,8 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             "\treturn b\n"
             ")",
         )
-        self.assertEqual(
-            transpile_gml_expression("function(a, b = a + 1) { return b; }"),
+        self._assert_expression(
+            "function(a, b = a + 1) { return b; }",
             "GMRuntime.gml_receiver_method(self, func(_gml_method_self = null, "
             "_gml_method_other = null, a = null, b = null):\n"
             "\tif a == null: a = GMRuntime.gml_undefined()\n"
@@ -2006,19 +1566,19 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             "\treturn b\n"
             ")",
         )
-        self.assertEqual(
-            transpile_gml_expression("[function() { return 1; }]"),
+        self._assert_expression(
+            "[function() { return 1; }]",
             "[GMRuntime.gml_receiver_method(self, func(_gml_method_self = null, "
             "_gml_method_other = null): return 1)]",
         )
 
     def test_omitted_call_arguments_emit_gml_undefined(self):
-        self.assertEqual(
-            transpile_gml_expression("move(4,)"),
+        self._assert_expression(
+            "move(4,)",
             'GMRuntime.gml_call_named("move", [4, GMRuntime.gml_undefined()], self, other)',
         )
-        self.assertEqual(
-            transpile_gml_expression("my_func(0,,,1)"),
+        self._assert_expression(
+            "my_func(0,,,1)",
             'GMRuntime.gml_call_named("my_func", [0, GMRuntime.gml_undefined(), '
             "GMRuntime.gml_undefined(), 1], self, other)",
         )
@@ -2028,182 +1588,116 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             transpile_gml_expression("{6fish: value}")
 
     def test_transpiles_struct_member_access_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression("mystruct.a"),
-            'GMRuntime.gml_selector_get(mystruct, "a")',
-        )
-        self.assertEqual(
-            transpile_gml_expression("{a: 1}.a"),
-            'GMRuntime.gml_selector_get(GMRuntime.gml_struct({"a": 1}), "a")',
-        )
-        self.assertEqual(
-            transpile_gml_expression('mystruct[$ "x"]'),
-            'GMRuntime.gml_struct_get(mystruct, "x")',
-        )
-        self.assertEqual(
-            transpile_gml_expression("mystruct[$ key_name]"),
-            "GMRuntime.gml_struct_get(mystruct, key_name)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("other.value"),
-            'GMRuntime.gml_selector_get(other, "value")',
-        )
+        self._assert_expression("mystruct.a", 'GMRuntime.gml_selector_get(mystruct, "a")')
+        self._assert_expression("{a: 1}.a", 'GMRuntime.gml_selector_get(GMRuntime.gml_struct({"a": 1}), "a")')
+        self._assert_expression('mystruct[$ "x"]', 'GMRuntime.gml_struct_get(mystruct, "x")')
+        self._assert_expression("mystruct[$ key_name]", "GMRuntime.gml_struct_get(mystruct, key_name)")
+        self._assert_expression("other.value", 'GMRuntime.gml_selector_get(other, "value")')
 
     def test_transpiles_struct_variable_functions_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression('struct_exists(mystruct, "x")'),
-            'GMRuntime.gml_struct_exists(mystruct, "x")',
-        )
-        self.assertEqual(
-            transpile_gml_expression('struct_get(mystruct, "x")'),
-            'GMRuntime.gml_struct_get(mystruct, "x")',
-        )
-        self.assertEqual(
-            transpile_gml_expression('struct_set(mystruct, "x", score + 1)'),
+        self._assert_expression('struct_exists(mystruct, "x")', 'GMRuntime.gml_struct_exists(mystruct, "x")')
+        self._assert_expression('struct_get(mystruct, "x")', 'GMRuntime.gml_struct_get(mystruct, "x")')
+        self._assert_expression(
+            'struct_set(mystruct, "x", score + 1)',
             'GMRuntime.gml_struct_set(mystruct, "x", GMRuntime.gml_add(score, 1))',
         )
-        self.assertEqual(
-            transpile_gml_expression('struct_remove(mystruct, "x")'),
-            'GMRuntime.gml_struct_remove(mystruct, "x")',
-        )
-        self.assertEqual(
-            transpile_gml_expression('variable_struct_get(mystruct, "x")'),
+        self._assert_expression('struct_remove(mystruct, "x")', 'GMRuntime.gml_struct_remove(mystruct, "x")')
+        self._assert_expression(
+            'variable_struct_get(mystruct, "x")',
             'GMRuntime.gml_variable_struct_get(mystruct, "x")',
         )
-        self.assertEqual(
-            transpile_gml_expression('variable_struct_exists(mystruct, "x")'),
+        self._assert_expression(
+            'variable_struct_exists(mystruct, "x")',
             'GMRuntime.gml_variable_struct_exists(mystruct, "x")',
         )
-        self.assertEqual(
-            transpile_gml_expression('variable_struct_set(mystruct, "x", score + 1)'),
+        self._assert_expression(
+            'variable_struct_set(mystruct, "x", score + 1)',
             'GMRuntime.gml_variable_struct_set(mystruct, "x", GMRuntime.gml_add(score, 1))',
         )
-        self.assertEqual(
-            transpile_gml_expression('variable_struct_remove(mystruct, "x")'),
+        self._assert_expression(
+            'variable_struct_remove(mystruct, "x")',
             'GMRuntime.gml_variable_struct_remove(mystruct, "x")',
         )
-        self.assertEqual(
-            transpile_gml_expression("variable_struct_get_names(mystruct)"),
+        self._assert_expression(
+            "variable_struct_get_names(mystruct)",
             "GMRuntime.gml_variable_struct_get_names(mystruct)",
         )
-        self.assertEqual(
-            transpile_gml_expression("variable_struct_names_count(mystruct)"),
+        self._assert_expression(
+            "variable_struct_names_count(mystruct)",
             "GMRuntime.gml_variable_struct_names_count(mystruct)",
         )
-        self.assertEqual(
-            transpile_gml_expression('variable_instance_get(enemy, "hp")'),
+        self._assert_expression(
+            'variable_instance_get(enemy, "hp")',
             'GMRuntime.gml_variable_instance_get(enemy, "hp")',
         )
-        self.assertEqual(
-            transpile_gml_expression('variable_instance_exists(enemy, "hp")'),
+        self._assert_expression(
+            'variable_instance_exists(enemy, "hp")',
             'GMRuntime.gml_variable_instance_exists(enemy, "hp")',
         )
-        self.assertEqual(
-            transpile_gml_expression('variable_instance_set(enemy, "hp", score + 1)'),
+        self._assert_expression(
+            'variable_instance_set(enemy, "hp", score + 1)',
             'GMRuntime.gml_variable_instance_set(enemy, "hp", GMRuntime.gml_add(score, 1))',
         )
-        self.assertEqual(
-            transpile_gml_expression('variable_instance_set(noone, "hp", 10)'),
+        self._assert_expression(
+            'variable_instance_set(noone, "hp", 10)',
             'GMRuntime.gml_variable_instance_set(GMRuntime.gml_instance_noone(), "hp", 10)',
         )
 
     def test_transpiles_legacy_numeric_instance_keywords(self):
-        self.assertEqual(
-            transpile_gml_expression('variable_instance_get(-1, "hp")'),
-            'GMRuntime.gml_variable_instance_get(self, "hp")',
-        )
-        self.assertEqual(
-            transpile_gml_expression('variable_instance_get(-2, "hp")'),
-            'GMRuntime.gml_variable_instance_get(other, "hp")',
-        )
-        self.assertEqual(
-            transpile_gml_expression("variable_instance_get_names(-3)"),
+        self._assert_expression('variable_instance_get(-1, "hp")', 'GMRuntime.gml_variable_instance_get(self, "hp")')
+        self._assert_expression('variable_instance_get(-2, "hp")', 'GMRuntime.gml_variable_instance_get(other, "hp")')
+        self._assert_expression(
+            "variable_instance_get_names(-3)",
             "GMRuntime.gml_variable_instance_get_names(GMRuntime.gml_instance_all())",
         )
-        self.assertEqual(
-            transpile_gml_expression('variable_instance_get(-4, "hp")'),
+        self._assert_expression(
+            'variable_instance_get(-4, "hp")',
             'GMRuntime.gml_variable_instance_get(GMRuntime.gml_instance_noone(), "hp")',
         )
-        self.assertEqual(transpile_gml_expression("all"), "GMRuntime.gml_instance_all()")
+        self._assert_expression("all", "GMRuntime.gml_instance_all()")
 
     def test_transpiles_with_targets_instance_keywords(self):
-        self.assertEqual(
-            transpile_gml_expression("with_targets(self)"),
-            "GMRuntime.gml_with_targets(self)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("with_targets(other)"),
-            "GMRuntime.gml_with_targets(other)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("with_targets(all)"),
-            "GMRuntime.gml_with_targets(GMRuntime.gml_instance_all())",
-        )
-        self.assertEqual(
-            transpile_gml_expression("with_targets(noone)"),
-            "GMRuntime.gml_with_targets(GMRuntime.gml_instance_noone())",
-        )
-        self.assertEqual(
-            transpile_gml_expression("with_targets(-1)"),
-            "GMRuntime.gml_with_targets(self)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("with_targets(-2)"),
-            "GMRuntime.gml_with_targets(other)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("with_targets(-3)"),
-            "GMRuntime.gml_with_targets(GMRuntime.gml_instance_all())",
-        )
-        self.assertEqual(
-            transpile_gml_expression("with_targets(-4)"),
-            "GMRuntime.gml_with_targets(GMRuntime.gml_instance_noone())",
-        )
+        self._assert_expression("with_targets(self)", "GMRuntime.gml_with_targets(self)")
+        self._assert_expression("with_targets(other)", "GMRuntime.gml_with_targets(other)")
+        self._assert_expression("with_targets(all)", "GMRuntime.gml_with_targets(GMRuntime.gml_instance_all())")
+        self._assert_expression("with_targets(noone)", "GMRuntime.gml_with_targets(GMRuntime.gml_instance_noone())")
+        self._assert_expression("with_targets(-1)", "GMRuntime.gml_with_targets(self)")
+        self._assert_expression("with_targets(-2)", "GMRuntime.gml_with_targets(other)")
+        self._assert_expression("with_targets(-3)", "GMRuntime.gml_with_targets(GMRuntime.gml_instance_all())")
+        self._assert_expression("with_targets(-4)", "GMRuntime.gml_with_targets(GMRuntime.gml_instance_noone())")
 
     def test_transpiles_global_keyword_to_shared_runtime_scope(self):
-        self.assertEqual(transpile_gml_expression("global"), "GMRuntime.gml_global_scope()")
-        self.assertEqual(
-            transpile_gml_expression("global.score"),
-            'GMRuntime.gml_selector_get(GMRuntime.gml_global_scope(), "score")',
-        )
-        self.assertEqual(
-            transpile_gml_code("global.score = 10", indent=""),
-            'GMRuntime.gml_selector_set(GMRuntime.gml_global_scope(), "score", 10)',
-        )
-        self.assertEqual(
-            transpile_gml_expression('variable_instance_get(global, "score")'),
+        self._assert_expression("global", "GMRuntime.gml_global_scope()")
+        self._assert_expression("global.score", 'GMRuntime.gml_selector_get(GMRuntime.gml_global_scope(), "score")')
+        self._assert_code("global.score = 10", 'GMRuntime.gml_selector_set(GMRuntime.gml_global_scope(), "score", 10)')
+        self._assert_expression(
+            'variable_instance_get(global, "score")',
             'GMRuntime.gml_variable_instance_get(GMRuntime.gml_global_scope(), "score")',
         )
-        self.assertEqual(
-            transpile_gml_expression("variable_instance_get_names(global)"),
+        self._assert_expression(
+            "variable_instance_get_names(global)",
             "GMRuntime.gml_variable_instance_get_names(GMRuntime.gml_global_scope())",
         )
-        self.assertEqual(
-            transpile_gml_expression("variable_instance_names_count(global)"),
+        self._assert_expression(
+            "variable_instance_names_count(global)",
             "GMRuntime.gml_variable_instance_names_count(GMRuntime.gml_global_scope())",
         )
-        self.assertEqual(
-            transpile_gml_expression("variable_instance_get_names(enemy)"),
+        self._assert_expression(
+            "variable_instance_get_names(enemy)",
             "GMRuntime.gml_variable_instance_get_names(enemy)",
         )
-        self.assertEqual(
-            transpile_gml_expression("variable_instance_names_count(enemy)"),
+        self._assert_expression(
+            "variable_instance_names_count(enemy)",
             "GMRuntime.gml_variable_instance_names_count(enemy)",
         )
-        self.assertEqual(
-            transpile_gml_expression("variable_instance_get_names(noone)"),
+        self._assert_expression(
+            "variable_instance_get_names(noone)",
             "GMRuntime.gml_variable_instance_get_names(GMRuntime.gml_instance_noone())",
         )
-        self.assertEqual(
-            transpile_gml_expression('variable_global_exists("score")'),
-            'GMRuntime.gml_variable_global_exists("score")',
-        )
-        self.assertEqual(
-            transpile_gml_expression('variable_global_get("score")'),
-            'GMRuntime.gml_variable_global_get("score")',
-        )
-        self.assertEqual(
-            transpile_gml_expression('variable_global_set("score", score + 1)'),
+        self._assert_expression('variable_global_exists("score")', 'GMRuntime.gml_variable_global_exists("score")')
+        self._assert_expression('variable_global_get("score")', 'GMRuntime.gml_variable_global_get("score")')
+        self._assert_expression(
+            'variable_global_set("score", score + 1)',
             'GMRuntime.gml_variable_global_set("score", GMRuntime.gml_add(score, 1))',
         )
 
@@ -2219,8 +1713,8 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             'GMRuntime.gml_add(GMRuntime.gml_struct_get(GMRuntime.gml_global_scope(), "score"), 1))\n'
             'var local_score = GMRuntime.gml_struct_get(GMRuntime.gml_global_scope(), "score")',
         )
-        self.assertEqual(
-            transpile_gml_code("globalvar score, health; score += health;", indent=""),
+        self._assert_code(
+            "globalvar score, health; score += health;",
             'GMRuntime.gml_struct_set(GMRuntime.gml_global_scope(), "score", '
             'GMRuntime.gml_add(GMRuntime.gml_struct_get(GMRuntime.gml_global_scope(), "score"), '
             'GMRuntime.gml_struct_get(GMRuntime.gml_global_scope(), "health")))',
@@ -2234,33 +1728,24 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
         )
 
     def test_transpiles_ds_map_missing_value_apis_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression('ds_map_find_value(inventory, "food")'),
+        self._assert_expression(
+            'ds_map_find_value(inventory, "food")',
             'GMRuntime.gml_ds_map_find_value(inventory, "food")',
         )
-        self.assertEqual(
-            transpile_gml_expression('ds_map_exists(inventory, "food")'),
-            'GMRuntime.gml_ds_map_exists(inventory, "food")',
-        )
-        self.assertEqual(
-            transpile_gml_expression('inventory[? "food"]'),
-            'GMRuntime.gml_ds_map_find_value(inventory, "food")',
-        )
-        self.assertEqual(
-            transpile_gml_code('inventory[? "food"] = amount;', indent=""),
-            'GMRuntime.gml_ds_map_set(inventory, "food", amount)',
-        )
+        self._assert_expression('ds_map_exists(inventory, "food")', 'GMRuntime.gml_ds_map_exists(inventory, "food")')
+        self._assert_expression('inventory[? "food"]', 'GMRuntime.gml_ds_map_find_value(inventory, "food")')
+        self._assert_code('inventory[? "food"] = amount;', 'GMRuntime.gml_ds_map_set(inventory, "food", amount)')
 
     def test_transpiles_ds_grid_mutation_targets_once(self):
-        self.assertEqual(
-            transpile_gml_code("grid[# next_x(), next_y()] += value;", indent=""),
+        self._assert_code(
+            "grid[# next_x(), next_y()] += value;",
             'var _gml_grid_x_0 = GMRuntime.gml_call_named("next_x", [], self, other)\n'
             'var _gml_grid_y_1 = GMRuntime.gml_call_named("next_y", [], self, other)\n'
             "GMRuntime.gml_ds_grid_set(grid, _gml_grid_x_0, _gml_grid_y_1, "
             "GMRuntime.gml_add(GMRuntime.gml_ds_grid_get(grid, _gml_grid_x_0, _gml_grid_y_1), value))",
         )
-        self.assertEqual(
-            transpile_gml_code("grid[# next_x(), next_y()]++;", indent=""),
+        self._assert_code(
+            "grid[# next_x(), next_y()]++;",
             'var _gml_grid_x_0 = GMRuntime.gml_call_named("next_x", [], self, other)\n'
             'var _gml_grid_y_1 = GMRuntime.gml_call_named("next_y", [], self, other)\n'
             "GMRuntime.gml_ds_grid_set(grid, _gml_grid_x_0, _gml_grid_y_1, "
@@ -2268,8 +1753,8 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
         )
 
     def test_nested_mixed_accessor_mutation_caches_grid_cell_container(self):
-        self.assertEqual(
-            transpile_gml_code("result = grid[# next_x(), next_y()][? next_key()] += value;", indent=""),
+        self._assert_code(
+            "result = grid[# next_x(), next_y()][? next_key()] += value;",
             'var _gml_map_target_0 = GMRuntime.gml_ds_grid_get(grid, '
             'GMRuntime.gml_call_named("next_x", [], self, other), '
             'GMRuntime.gml_call_named("next_y", [], self, other))\n'
@@ -2289,77 +1774,55 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
             'GMRuntime.gml_call_value(callback, [[1, "x"], '
             'GMRuntime.gml_struct({"value": GMRuntime.gml_undefined()})], self, other, "callback")',
         )
-        self.assertEqual(
-            transpile_gml_expression(
-                'callback(ds_map_find_value(inventory, "food"), variable_struct_get(mystruct, "item"))'
-            ),
+        self._assert_expression(
+            'callback(ds_map_find_value(inventory, "food"), variable_struct_get(mystruct, "item"))',
             'GMRuntime.gml_call_named("callback", [GMRuntime.gml_ds_map_find_value(inventory, "food"), '
             'GMRuntime.gml_variable_struct_get(mystruct, "item")], self, other)',
         )
 
     def test_transpiles_struct_name_enumeration_functions_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression("struct_get_names(mystruct)"),
-            "GMRuntime.gml_struct_get_names(mystruct)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("struct_names_count(mystruct)"),
-            "GMRuntime.gml_struct_names_count(mystruct)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("struct_foreach(mystruct, callback)"),
+        self._assert_expression("struct_get_names(mystruct)", "GMRuntime.gml_struct_get_names(mystruct)")
+        self._assert_expression("struct_names_count(mystruct)", "GMRuntime.gml_struct_names_count(mystruct)")
+        self._assert_expression(
+            "struct_foreach(mystruct, callback)",
             "GMRuntime.gml_struct_foreach(mystruct, callback, self, other)",
         )
-        self.assertEqual(
-            transpile_gml_expression("struct_foreach(mystruct, method(self, callback))"),
+        self._assert_expression(
+            "struct_foreach(mystruct, method(self, callback))",
             "GMRuntime.gml_struct_foreach("
             "mystruct, GMRuntime.gml_method(self, callback), self, other)",
         )
 
     def test_transpiles_static_struct_helpers_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression("static_get(counter)"),
-            "GMRuntime.gml_static_get(counter)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("static_get(method(player, callback))"),
+        self._assert_expression("static_get(counter)", "GMRuntime.gml_static_get(counter)")
+        self._assert_expression(
+            "static_get(method(player, callback))",
             "GMRuntime.gml_static_get(GMRuntime.gml_method(player, callback))",
         )
-        self.assertEqual(
-            transpile_gml_expression("static_set(mystruct, static_get(counter))"),
+        self._assert_expression(
+            "static_set(mystruct, static_get(counter))",
             "GMRuntime.gml_static_set(mystruct, GMRuntime.gml_static_get(counter))",
         )
 
     def test_transpiles_constructor_identity_helpers_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression("is_instanceof(mystruct, counter)"),
-            "GMRuntime.gml_is_instanceof(mystruct, counter)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("is_instanceof(mystruct, method(player, callback))"),
+        self._assert_expression("is_instanceof(mystruct, counter)", "GMRuntime.gml_is_instanceof(mystruct, counter)")
+        self._assert_expression(
+            "is_instanceof(mystruct, method(player, callback))",
             "GMRuntime.gml_is_instanceof(mystruct, GMRuntime.gml_method(player, callback))",
         )
-        self.assertEqual(
-            transpile_gml_expression("instanceof(mystruct)"),
-            "GMRuntime.gml_instanceof(mystruct)",
-        )
+        self._assert_expression("instanceof(mystruct)", "GMRuntime.gml_instanceof(mystruct)")
 
     def test_transpiles_new_constructor_invocations(self):
-        self.assertEqual(
-            transpile_gml_expression("new Point(4, 5)"),
-            "GMRuntime.gml_new(Point, [4, 5], self, other)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("new factory.Point(name, )"),
+        self._assert_expression("new Point(4, 5)", "GMRuntime.gml_new(Point, [4, 5], self, other)")
+        self._assert_expression(
+            "new factory.Point(name, )",
             'GMRuntime.gml_new(GMRuntime.gml_selector_get(factory, "Point"), '
             "[name, GMRuntime.gml_undefined()], self, other)",
         )
 
     def test_transpiles_constructor_qualified_function_literals(self):
-        self.assertEqual(
-            transpile_gml_expression(
-                "function Point(_x, _y) constructor { x = _x; y = _y; }",
-            ),
+        self._assert_expression(
+            "function Point(_x, _y) constructor { x = _x; y = _y; }",
             "GMRuntime.gml_receiver_constructor(self, "
             "func Point(_gml_constructor_self = null, "
             "_gml_constructor_other = null, _x = null, _y = null):\n"
@@ -2520,20 +1983,17 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
         )
 
     def test_member_calls_pass_the_target_as_the_receiver_of_unbound_methods(self):
-        self.assertEqual(
-            transpile_gml_expression("point.describe(1, 2)"),
+        self._assert_expression(
+            "point.describe(1, 2)",
             'GMRuntime.gml_call_member(point, "describe", [1, 2], self, other)',
         )
-        self.assertEqual(
-            transpile_gml_expression("make().go()"),
+        self._assert_expression(
+            "make().go()",
             "GMRuntime.gml_call_member("
             'GMRuntime.gml_call_named("make", [], self, other), "go", [], self, other)',
         )
         # self.name() calls a method of the running instance itself.
-        self.assertEqual(
-            transpile_gml_expression("self.go()"),
-            "GMRuntime.gml_call_value(self.go, [], self, other)",
-        )
+        self._assert_expression("self.go()", "GMRuntime.gml_call_value(self.go, [], self, other)")
 
     def test_constructor_static_functions_are_unbound(self):
         output = transpile_gml_expression(
@@ -2595,82 +2055,58 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
         )
 
     def test_transpiles_hashed_struct_helpers_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression('variable_get_hash("x")'),
-            'GMRuntime.gml_variable_get_hash("x")',
-        )
-        self.assertEqual(
-            transpile_gml_expression('struct_get_from_hash(point, variable_get_hash("x"))'),
+        self._assert_expression('variable_get_hash("x")', 'GMRuntime.gml_variable_get_hash("x")')
+        self._assert_expression(
+            'struct_get_from_hash(point, variable_get_hash("x"))',
             'GMRuntime.gml_struct_get_from_hash(point, GMRuntime.gml_variable_get_hash("x"))',
         )
-        self.assertEqual(
-            transpile_gml_expression('struct_set_from_hash(point, variable_get_hash("x"), 10)'),
+        self._assert_expression(
+            'struct_set_from_hash(point, variable_get_hash("x"), 10)',
             'GMRuntime.gml_struct_set_from_hash(point, GMRuntime.gml_variable_get_hash("x"), 10)',
         )
-        self.assertEqual(
-            transpile_gml_expression('struct_exists_from_hash(point, variable_get_hash("x"))'),
+        self._assert_expression(
+            'struct_exists_from_hash(point, variable_get_hash("x"))',
             'GMRuntime.gml_struct_exists_from_hash(point, GMRuntime.gml_variable_get_hash("x"))',
         )
-        self.assertEqual(
-            transpile_gml_expression('struct_remove_from_hash(point, variable_get_hash("x"))'),
+        self._assert_expression(
+            'struct_remove_from_hash(point, variable_get_hash("x"))',
             'GMRuntime.gml_struct_remove_from_hash(point, GMRuntime.gml_variable_get_hash("x"))',
         )
 
     def test_transpiles_variable_clone_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression("variable_clone(mystruct)"),
-            "GMRuntime.gml_variable_clone(mystruct)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("variable_clone(items, 0)"),
-            "GMRuntime.gml_variable_clone(items, 0)",
-        )
+        self._assert_expression("variable_clone(mystruct)", "GMRuntime.gml_variable_clone(mystruct)")
+        self._assert_expression("variable_clone(items, 0)", "GMRuntime.gml_variable_clone(items, 0)")
 
     def test_transpiles_array_indexing_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression("items[0]"),
-            "GMRuntime.gml_array_get(items, 0)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("items[-1]"),
-            "GMRuntime.gml_array_get(items, -1)",
-        )
+        self._assert_expression("items[0]", "GMRuntime.gml_array_get(items, 0)")
+        self._assert_expression("items[-1]", "GMRuntime.gml_array_get(items, -1)")
 
     def test_transpiles_builtin_array_variables_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression("view_xview"),
-            'GMRuntime.gml_builtin_array("view_xview")',
-        )
-        self.assertEqual(
-            transpile_gml_expression("view_xview[0]"),
+        self._assert_expression("view_xview", 'GMRuntime.gml_builtin_array("view_xview")')
+        self._assert_expression(
+            "view_xview[0]",
             'GMRuntime.gml_array_get(GMRuntime.gml_builtin_array("view_xview"), 0)',
         )
-        self.assertEqual(
-            transpile_gml_code("view_xview[0] = x;", indent=""),
+        self._assert_code(
+            "view_xview[0] = x;",
             'GMRuntime.gml_array_set(GMRuntime.gml_builtin_array("view_xview"), 0, position.x)',
         )
-        self.assertEqual(
-            transpile_gml_code("var view_xview = [1]; value = view_xview[0];", indent=""),
+        self._assert_code(
+            "var view_xview = [1]; value = view_xview[0];",
             "var view_xview = [1]\nvalue = GMRuntime.gml_array_get(view_xview, 0)",
         )
 
     def test_transpiles_alarm_array_through_instance_runtime(self):
-        self.assertEqual(
-            transpile_gml_expression("alarm[0]"),
-            "GMRuntime.gml_alarm_get(self, 0)",
-        )
-        self.assertEqual(
-            transpile_gml_code("alarm[0] = 30;", indent=""),
-            "GMRuntime.gml_alarm_set(self, 0, 30)",
-        )
-        self.assertEqual(
-            transpile_gml_code("alarm[next_alarm()] += 1;", indent=""),
+        self._assert_expression("alarm[0]", "GMRuntime.gml_alarm_get(self, 0)")
+        self._assert_code("alarm[0] = 30;", "GMRuntime.gml_alarm_set(self, 0, 30)")
+        self._assert_code(
+            "alarm[next_alarm()] += 1;",
             'var _gml_alarm_index_0 = GMRuntime.gml_call_named("next_alarm", [], self, other)\n'
             "GMRuntime.gml_alarm_set(self, _gml_alarm_index_0, "
             "GMRuntime.gml_add(GMRuntime.gml_alarm_get(self, _gml_alarm_index_0), 1))",
         )
-        self.assertEqual(
-            transpile_gml_code("var alarm = [1]; value = alarm[0]; alarm[0] = 2;", indent=""),
+        self._assert_code(
+            "var alarm = [1]; value = alarm[0]; alarm[0] = 2;",
             "var alarm = [1]\n"
             "value = GMRuntime.gml_array_get(alarm, 0)\n"
             "GMRuntime.gml_array_set(alarm, 0, 2)",
@@ -2694,7 +2130,7 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
         for source, expected in cases:
             with self.subTest(source=source):
                 self.assertEqual(transpile_gml_expression(source), expected)
-        self.assertEqual(transpile_gml_code("var room = 1; value = room", indent=""), "var room = 1\nvalue = room")
+        self._assert_code("var room = 1; value = room", "var room = 1\nvalue = room")
 
     def test_rejects_writes_to_read_only_builtin_variables(self):
         for source in (
@@ -2712,15 +2148,15 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
                     transpile_gml_code(source, indent="")
 
     def test_allows_mutable_builtin_writes_and_local_readonly_name_shadowing(self):
-        self.assertEqual(transpile_gml_code("x = 10", indent=""), "position.x = 10")
-        self.assertEqual(transpile_gml_code("image_index += 1", indent=""), "image_index = GMRuntime.gml_add(image_index, 1)")
-        self.assertEqual(
-            transpile_gml_code("view_xview[0] = x", indent=""),
+        self._assert_code("x = 10", "position.x = 10")
+        self._assert_code("image_index += 1", "image_index = GMRuntime.gml_add(image_index, 1)")
+        self._assert_code(
+            "view_xview[0] = x",
             'GMRuntime.gml_array_set(GMRuntime.gml_builtin_array("view_xview"), 0, position.x)',
         )
         self.assertEqual(transpile_gml_code("var bbox_left = 1; bbox_left += 1", indent=""), "var bbox_left = 1\nbbox_left = GMRuntime.gml_add(bbox_left, 1)")
-        self.assertEqual(
-            transpile_gml_code("view_enabled = true", indent=""),
+        self._assert_code(
+            "view_enabled = true",
             'GMRuntime.gml_struct_set(GMRuntime.gml_global_scope(), "view_enabled", true)',
         )
 
@@ -2780,17 +2216,35 @@ class TestGMLExpressionTranspiler(unittest.TestCase):
         self.assertNotIn("\thp = px", output)
 
     def test_transpiles_multidimensional_array_access(self):
-        self.assertEqual(
-            transpile_gml_expression("grid[x][y]"),
+        self._assert_expression(
+            "grid[x][y]",
             "GMRuntime.gml_array_get(GMRuntime.gml_array_get(grid, position.x), position.y)",
         )
-        self.assertEqual(
-            transpile_gml_expression("[[1], [2, 3]][1][0]"),
+        self._assert_expression(
+            "[[1], [2, 3]][1][0]",
             "GMRuntime.gml_array_get(GMRuntime.gml_array_get([[1], [2, 3]], 1), 0)",
         )
 
+    def test_long_expression_chains_keep_order_and_precedence(self) -> None:
+        count = 550
+        access = "item" + "[0].child" * count
+        nested = "GMRuntime.gml_selector_get(GMRuntime.gml_array_get(" * count + "item" + ', 0), "child")' * count
+        self.assertEqual(transpile_gml_expression(access, enum_names={"E"}), nested)
+        self.assertEqual(
+            transpile_gml_expression("!" * count + "item"),
+            "not " * count + "GMRuntime.gml_bool(item)",
+        )
+        self.assertEqual(
+            transpile_gml_expression("item" + "+1" * count),
+            "GMRuntime.gml_add(" * count + "item" + ", 1)" * count,
+        )
+        self.assertEqual(
+            transpile_gml_code(f"a[{access}] += 1;", indent=""),
+            f"GMRuntime.gml_array_set(a, {nested}, GMRuntime.gml_add(GMRuntime.gml_array_get(a, {nested}), 1))",
+        )
 
-class TestGMLStatementTranspiler(unittest.TestCase):
+
+class TestGMLStatementTranspiler(_TranspilerCase):
     def test_tokenizes_begin_end_as_block_delimiters(self):
         tokens = tokenize_gml_source("if ready begin score = 1; end")
         values = [token.value for token in tokens]
@@ -2804,28 +2258,22 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         self.assertEqual(kinds[values.index("}")], "OP")
 
     def test_lowers_begin_end_if_bodies(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "if ready begin score = 1; end else begin score = 0; end",
-                indent="",
-            ),
+        self._assert_code(
+            "if ready begin score = 1; end else begin score = 0; end",
             "if GMRuntime.gml_bool(ready):\n\tscore = 1\nelse:\n\tscore = 0",
         )
 
     def test_lowers_standalone_begin_end_blocks(self):
-        self.assertEqual(
-            transpile_gml_code("begin score = 1; score += 2; end", indent=""),
-            "score = 1\nscore = GMRuntime.gml_add(score, 2)",
-        )
+        self._assert_code("begin score = 1; score += 2; end", "score = 1\nscore = GMRuntime.gml_add(score, 2)")
 
     def test_transpiles_function_return_statements(self):
-        self.assertEqual(
-            transpile_gml_expression("function() { return; }"),
+        self._assert_expression(
+            "function() { return; }",
             "GMRuntime.gml_receiver_method(self, func("
             "_gml_method_self = null, _gml_method_other = null): return GMRuntime.gml_undefined())",
         )
-        self.assertEqual(
-            transpile_gml_expression("function() { return score + bonus; }"),
+        self._assert_expression(
+            "function() { return score + bonus; }",
             "GMRuntime.gml_receiver_method(self, func("
             "_gml_method_self = null, _gml_method_other = null): return "
             'GMRuntime.gml_add(GMRuntime.gml_variable_instance_get(_gml_method_self, "score"), '
@@ -2894,15 +2342,15 @@ class TestGMLStatementTranspiler(unittest.TestCase):
                     transpile_gml_code(source, indent="")
 
     def test_transpiles_exit_statements(self):
-        self.assertEqual(transpile_gml_code("exit;", indent=""), "return")
-        self.assertEqual(
-            transpile_gml_code("if done begin exit; end score += 1;", indent=""),
+        self._assert_code("exit;", "return")
+        self._assert_code(
+            "if done begin exit; end score += 1;",
             "if GMRuntime.gml_bool(done):\n\treturn\nscore = GMRuntime.gml_add(score, 1)",
         )
 
     def test_transpiles_function_exit_as_early_return(self):
-        self.assertEqual(
-            transpile_gml_expression("function() { if done begin exit; end return score; }"),
+        self._assert_expression(
+            "function() { if done begin exit; end return score; }",
             "GMRuntime.gml_receiver_method(self, func("
             "_gml_method_self = null, _gml_method_other = null):\n"
             '\tif GMRuntime.gml_bool(GMRuntime.gml_variable_instance_get(_gml_method_self, "done")):\n'
@@ -2914,13 +2362,13 @@ class TestGMLStatementTranspiler(unittest.TestCase):
     def test_function_without_a_return_value_gives_undefined(self):
         # A GDScript function that ends without a return gives null, which is
         # not a GML value: GML gives undefined.
-        self.assertEqual(
-            transpile_gml_expression("function() { }"),
+        self._assert_expression(
+            "function() { }",
             "GMRuntime.gml_receiver_method(self, func("
             "_gml_method_self = null, _gml_method_other = null): return GMRuntime.gml_undefined())",
         )
-        self.assertEqual(
-            transpile_gml_expression("function() { score += 1; }"),
+        self._assert_expression(
+            "function() { score += 1; }",
             "GMRuntime.gml_receiver_method(self, func("
             "_gml_method_self = null, _gml_method_other = null):\n"
             '\tGMRuntime.gml_variable_instance_set(_gml_method_self, "score", '
@@ -2929,8 +2377,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             ")",
         )
         # A variable whose name starts with return is not a return statement.
-        self.assertEqual(
-            transpile_gml_expression("function(returned) { returned = 1; }"),
+        self._assert_expression(
+            "function(returned) { returned = 1; }",
             "GMRuntime.gml_receiver_method(self, func("
             "_gml_method_self = null, _gml_method_other = null, returned = null):\n"
             "\tif returned == null: returned = GMRuntime.gml_undefined()\n"
@@ -2938,8 +2386,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             "\treturn GMRuntime.gml_undefined()\n"
             ")",
         )
-        self.assertEqual(
-            transpile_gml_expression("function() { if done { return 1; } }"),
+        self._assert_expression(
+            "function() { if done { return 1; } }",
             "GMRuntime.gml_receiver_method(self, func("
             "_gml_method_self = null, _gml_method_other = null):\n"
             '\tif GMRuntime.gml_bool(GMRuntime.gml_variable_instance_get(_gml_method_self, "done")):\n'
@@ -2950,8 +2398,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
 
     def test_exit_in_a_function_gives_undefined_also_from_nested_blocks(self):
         # Outside a function an exit is a plain return.
-        self.assertEqual(
-            transpile_gml_expression("function() { with (o_enemy) { exit; } }"),
+        self._assert_expression(
+            "function() { with (o_enemy) { exit; } }",
             "GMRuntime.gml_receiver_method(self, func("
             "_gml_method_self = null, _gml_method_other = null):\n"
             "\tfor _gml_with_target_0 in GMRuntime.gml_with_targets("
@@ -2969,10 +2417,7 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         self.assertNotIn("\treturn\n", function_with_try)
 
     def test_exit_aborts_later_generated_event_code(self):
-        self.assertEqual(
-            transpile_gml_code("score = 1; exit; score = 2;", indent=""),
-            "score = 1\nreturn\nscore = 2",
-        )
+        self._assert_code("score = 1; exit; score = 2;", "score = 1\nreturn\nscore = 2")
 
     def test_event_inherited_calls_parent_event_and_continues_child_body(self):
         self.assertEqual(
@@ -2985,11 +2430,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_event_inherited_without_parent_event_is_noop(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "if ready begin event_inherited(); end child_after = true;",
-                indent="",
-            ),
+        self._assert_code(
+            "if ready begin event_inherited(); end child_after = true;",
             "if GMRuntime.gml_bool(ready):\n\tpass\nchild_after = true",
         )
 
@@ -3213,50 +2655,32 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("try { score = 1; } catch { score = 2; }", indent="")
 
     def test_transpiles_delete_variable_operator(self):
-        self.assertEqual(
-            transpile_gml_code("delete mystruct;", indent=""),
-            "mystruct = GMRuntime.gml_undefined()",
-        )
+        self._assert_code("delete mystruct;", "mystruct = GMRuntime.gml_undefined()")
 
     def test_transpiles_delete_member_and_accessor_targets(self):
-        self.assertEqual(
-            transpile_gml_code("delete mystruct.child;", indent=""),
-            'GMRuntime.gml_struct_remove(mystruct, "child")',
-        )
-        self.assertEqual(
-            transpile_gml_code('delete mystruct[$ "child"];', indent=""),
-            'GMRuntime.gml_struct_remove(mystruct, "child")',
-        )
-        self.assertEqual(
-            transpile_gml_code("delete items[2];", indent=""),
-            "GMRuntime.gml_array_delete(items, 2, 1)",
-        )
-        self.assertEqual(
-            transpile_gml_code('delete inventory[? "food"];', indent=""),
-            'GMRuntime.gml_ds_map_delete(inventory, "food")',
-        )
-        self.assertEqual(
-            transpile_gml_code("delete queue[| 0];", indent=""),
-            "GMRuntime.gml_ds_list_delete(queue, 0)",
-        )
+        self._assert_code("delete mystruct.child;", 'GMRuntime.gml_struct_remove(mystruct, "child")')
+        self._assert_code('delete mystruct[$ "child"];', 'GMRuntime.gml_struct_remove(mystruct, "child")')
+        self._assert_code("delete items[2];", "GMRuntime.gml_array_delete(items, 2, 1)")
+        self._assert_code('delete inventory[? "food"];', 'GMRuntime.gml_ds_map_delete(inventory, "food")')
+        self._assert_code("delete queue[| 0];", "GMRuntime.gml_ds_list_delete(queue, 0)")
 
     def test_transpiles_with_blocks(self):
-        self.assertEqual(
-            transpile_gml_code("with (all) begin score += 1; end", indent=""),
+        self._assert_code(
+            "with (all) begin score += 1; end",
             "for _gml_with_target_0 in GMRuntime.gml_with_targets(GMRuntime.gml_instance_all(), self, other):\n"
             '\tGMRuntime.gml_variable_instance_set(_gml_with_target_0, "score", '
             'GMRuntime.gml_add(GMRuntime.gml_variable_instance_get(_gml_with_target_0, "score"), 1))',
         )
-        self.assertEqual(
-            transpile_gml_code("with (enemy) score += 1;", indent=""),
+        self._assert_code(
+            "with (enemy) score += 1;",
             "for _gml_with_target_0 in GMRuntime.gml_with_targets(enemy, self, other):\n"
             '\tGMRuntime.gml_variable_instance_set(_gml_with_target_0, "score", '
             'GMRuntime.gml_add(GMRuntime.gml_variable_instance_get(_gml_with_target_0, "score"), 1))',
         )
 
     def test_with_noone_lowers_to_zero_target_runtime_loop(self):
-        self.assertEqual(
-            transpile_gml_code("with (noone) score = 1;", indent=""),
+        self._assert_code(
+            "with (noone) score = 1;",
             "for _gml_with_target_0 in GMRuntime.gml_with_targets(GMRuntime.gml_instance_noone(), self, other):\n"
             '\tGMRuntime.gml_variable_instance_set(_gml_with_target_0, "score", 1)',
         )
@@ -3290,11 +2714,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
                 self.assertEqual(transpile_gml_code(source, indent=""), expected)
 
     def test_with_allows_break_and_continue_as_loop_control(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "with (all) begin if skip begin continue; end if done begin break; end score += 1; end",
-                indent="",
-            ),
+        self._assert_code(
+            "with (all) begin if skip begin continue; end if done begin break; end score += 1; end",
             "for _gml_with_target_0 in GMRuntime.gml_with_targets(GMRuntime.gml_instance_all(), self, other):\n"
             '\tif GMRuntime.gml_bool(GMRuntime.gml_variable_instance_get(_gml_with_target_0, "skip")):\n'
             "\t\tcontinue\n"
@@ -3305,11 +2726,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_with_remaps_self_other_and_unqualified_instance_members(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "with (enemy) begin hp = hp + damage; other.total += hp; self.flag = true; end",
-                indent="",
-            ),
+        self._assert_code(
+            "with (enemy) begin hp = hp + damage; other.total += hp; self.flag = true; end",
             "for _gml_with_target_0 in GMRuntime.gml_with_targets(enemy, self, other):\n"
             '\tGMRuntime.gml_variable_instance_set(_gml_with_target_0, "hp", '
             'GMRuntime.gml_add(GMRuntime.gml_variable_instance_get(_gml_with_target_0, "hp"), '
@@ -3321,11 +2739,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_with_preserves_enclosing_local_mutation(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "var total = 0; with (enemy) begin total += hp; var seen = total; hp = seen; end",
-                indent="",
-            ),
+        self._assert_code(
+            "var total = 0; with (enemy) begin total += hp; var seen = total; hp = seen; end",
             "var seen = GMRuntime.gml_undefined()\n"
             "var total = 0\n"
             "for _gml_with_target_0 in GMRuntime.gml_with_targets(enemy, self, other):\n"
@@ -3357,8 +2772,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_delete_clears_only_named_struct_reference(self):
-        self.assertEqual(
-            transpile_gml_code("mystruct = make_struct(); alias = mystruct; delete mystruct;", indent=""),
+        self._assert_code(
+            "mystruct = make_struct(); alias = mystruct; delete mystruct;",
             'mystruct = GMRuntime.gml_call_named("make_struct", [], self, other)\n'
             "alias = mystruct\n"
             "mystruct = GMRuntime.gml_undefined()",
@@ -3372,12 +2787,12 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("delete grid[# 0, 0];", indent="")
 
     def test_transpiles_while_blocks(self):
-        self.assertEqual(
-            transpile_gml_code("while score > 0 begin score -= 1; end", indent=""),
+        self._assert_code(
+            "while score > 0 begin score -= 1; end",
             "while GMRuntime.gml_gt(score, 0):\n\tscore = GMRuntime.gml_sub(score, 1)",
         )
-        self.assertEqual(
-            transpile_gml_code("while (count) count--;", indent=""),
+        self._assert_code(
+            "while (count) count--;",
             "while GMRuntime.gml_bool(count):\n\tcount = GMRuntime.gml_sub(count, 1)",
         )
 
@@ -3415,22 +2830,16 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_while_condition_stays_in_loop_header(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "while next_value() begin count += 1; threshold -= count; end",
-                indent="",
-            ),
+        self._assert_code(
+            "while next_value() begin count += 1; threshold -= count; end",
             'while GMRuntime.gml_bool(GMRuntime.gml_call_named("next_value", [], self, other)):\n'
             "\tcount = GMRuntime.gml_add(count, 1)\n"
             "\tthreshold = GMRuntime.gml_sub(threshold, count)",
         )
 
     def test_transpiles_break_and_continue_inside_while(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "while running begin if should_skip begin continue; end if done begin break; end count += 1; end",
-                indent="",
-            ),
+        self._assert_code(
+            "while running begin if should_skip begin continue; end if done begin break; end count += 1; end",
             "while GMRuntime.gml_bool(running):\n"
             "\tif GMRuntime.gml_bool(should_skip):\n"
             "\t\tcontinue\n"
@@ -3448,31 +2857,28 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("continue;", indent="")
 
     def test_transpiles_repeat_blocks(self):
-        self.assertEqual(
-            transpile_gml_code("repeat (3) begin score += 1; end", indent=""),
+        self._assert_code(
+            "repeat (3) begin score += 1; end",
             "for _gml_repeat_index_0 in range(GMRuntime.gml_repeat_count(3)):\n"
             "\tscore = GMRuntime.gml_add(score, 1)",
         )
-        self.assertEqual(
-            transpile_gml_code("repeat (count + 1) score += 1;", indent=""),
+        self._assert_code(
+            "repeat (count + 1) score += 1;",
             "for _gml_repeat_index_0 in range(GMRuntime.gml_repeat_count(GMRuntime.gml_add(count, 1))):\n"
             "\tscore = GMRuntime.gml_add(score, 1)",
         )
 
     def test_repeat_count_expression_uses_runtime_rounding_once(self):
-        self.assertEqual(
-            transpile_gml_code("repeat (next_count()) score += 1;", indent=""),
+        self._assert_code(
+            "repeat (next_count()) score += 1;",
             'for _gml_repeat_index_0 in range(GMRuntime.gml_repeat_count('
             'GMRuntime.gml_call_named("next_count", [], self, other))):\n'
             "\tscore = GMRuntime.gml_add(score, 1)",
         )
 
     def test_multiple_repeat_loops_use_distinct_godot_iterators(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "repeat (2) first(); repeat (3) second();",
-                indent="",
-            ),
+        self._assert_code(
+            "repeat (2) first(); repeat (3) second();",
             "for _gml_repeat_index_0 in range(GMRuntime.gml_repeat_count(2)):\n"
             '\tGMRuntime.gml_call_named("first", [], self, other)\n'
             "for _gml_repeat_index_1 in range(GMRuntime.gml_repeat_count(3)):\n"
@@ -3480,11 +2886,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_transpiles_break_and_continue_inside_repeat(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "repeat (count) begin if should_skip begin continue; end if done begin break; end score += 1; end",
-                indent="",
-            ),
+        self._assert_code(
+            "repeat (count) begin if should_skip begin continue; end if done begin break; end score += 1; end",
             "for _gml_repeat_index_0 in range(GMRuntime.gml_repeat_count(count)):\n"
             "\tif GMRuntime.gml_bool(should_skip):\n"
             "\t\tcontinue\n"
@@ -3494,15 +2897,15 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_transpiles_do_until_blocks(self):
-        self.assertEqual(
-            transpile_gml_code("do begin score += 1; end until score >= 3;", indent=""),
+        self._assert_code(
+            "do begin score += 1; end until score >= 3;",
             "while true:\n"
             "\tscore = GMRuntime.gml_add(score, 1)\n"
             "\tif GMRuntime.gml_gte(score, 3):\n"
             "\t\tbreak",
         )
-        self.assertEqual(
-            transpile_gml_code("do score += 1 until score >= 3;", indent=""),
+        self._assert_code(
+            "do score += 1 until score >= 3;",
             "while true:\n"
             "\tscore = GMRuntime.gml_add(score, 1)\n"
             "\tif GMRuntime.gml_gte(score, 3):\n"
@@ -3510,8 +2913,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_do_until_checks_condition_after_body(self):
-        self.assertEqual(
-            transpile_gml_code("do begin ran = true; end until false;", indent=""),
+        self._assert_code(
+            "do begin ran = true; end until false;",
             "while true:\n"
             "\tran = true\n"
             "\tif false:\n"
@@ -3519,11 +2922,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_do_until_continue_checks_condition_first(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "do begin if should_skip begin continue; end score += 1; end until score >= 3;",
-                indent="",
-            ),
+        self._assert_code(
+            "do begin if should_skip begin continue; end score += 1; end until score >= 3;",
             "while true:\n"
             "\tif GMRuntime.gml_bool(should_skip):\n"
             "\t\tif GMRuntime.gml_gte(score, 3):\n"
@@ -3535,30 +2935,27 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_transpiles_for_loop_clauses(self):
-        self.assertEqual(
-            transpile_gml_code("for (i = 0; i < 3; i++) begin score += i; end", indent=""),
+        self._assert_code(
+            "for (i = 0; i < 3; i++) begin score += i; end",
             "i = 0\n"
             "while GMRuntime.gml_lt(i, 3):\n"
             "\tscore = GMRuntime.gml_add(score, i)\n"
             "\ti = GMRuntime.gml_add(i, 1)",
         )
-        self.assertEqual(
-            transpile_gml_code("for (; keep_running; ) tick();", indent=""),
+        self._assert_code(
+            "for (; keep_running; ) tick();",
             "while GMRuntime.gml_bool(keep_running):\n"
             '\tGMRuntime.gml_call_named("tick", [], self, other)',
         )
-        self.assertEqual(
-            transpile_gml_code("for (;;) score += 1;", indent=""),
+        self._assert_code(
+            "for (;;) score += 1;",
             "while true:\n"
             "\tscore = GMRuntime.gml_add(score, 1)",
         )
 
     def test_transpiles_switch_case_and_default_labels(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "switch (state) { case 1: score = 10; break; default: score = 0; }",
-                indent="",
-            ),
+        self._assert_code(
+            "switch (state) { case 1: score = 10; break; default: score = 0; }",
             "var _gml_switch_value_0 = state\n"
             "var _gml_switch_matched_1 = false\n"
             "var _gml_switch_has_case_2 = GMRuntime.gml_eq(_gml_switch_value_0, 1)\n"
@@ -3576,11 +2973,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_switch_matches_cases_against_single_evaluated_expression(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "switch (next_state()) { case 1: score = 1; break; case 2: score = 2; break; }",
-                indent="",
-            ),
+        self._assert_code(
+            "switch (next_state()) { case 1: score = 1; break; case 2: score = 2; break; }",
             'var _gml_switch_value_0 = GMRuntime.gml_call_named("next_state", [], self, other)\n'
             "var _gml_switch_matched_1 = false\n"
             "var _gml_switch_has_case_2 = GMRuntime.gml_eq(_gml_switch_value_0, 1) or GMRuntime.gml_eq(_gml_switch_value_0, 2)\n"
@@ -3599,11 +2993,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_switch_preserves_case_fallthrough(self):
-        self.assertEqual(
-            transpile_gml_code(
-                'switch (keyboard_key) { case vk_left: case ord("A"): x -= 4; break; }',
-                indent="",
-            ),
+        self._assert_code(
+            'switch (keyboard_key) { case vk_left: case ord("A"): x -= 4; break; }',
             'var _gml_switch_value_0 = GMRuntime.gml_builtin_global("keyboard_key")\n'
             "var _gml_switch_matched_1 = false\n"
             'var _gml_switch_has_case_2 = GMRuntime.gml_eq(_gml_switch_value_0, 37) or GMRuntime.gml_eq(_gml_switch_value_0, GMRuntime.gml_ord("A"))\n'
@@ -3642,11 +3033,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         self.assertIn("\tticks = GMRuntime.gml_add(ticks, 1)", output)
 
     def test_for_loop_preserves_execution_order(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "for (setup(); should_run(); advance()) begin body(); end",
-                indent="",
-            ),
+        self._assert_code(
+            "for (setup(); should_run(); advance()) begin body(); end",
             'GMRuntime.gml_call_named("setup", [], self, other)\n'
             'while GMRuntime.gml_bool(GMRuntime.gml_call_named("should_run", [], self, other)):\n'
             '\tGMRuntime.gml_call_named("body", [], self, other)\n'
@@ -3654,8 +3042,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_for_loop_supports_var_declarations_in_header(self):
-        self.assertEqual(
-            transpile_gml_code("for (var i = 0, total = 0; i < 3; i++) total += i;", indent=""),
+        self._assert_code(
+            "for (var i = 0, total = 0; i < 3; i++) total += i;",
             "var i = 0\n"
             "var total = 0\n"
             "while GMRuntime.gml_lt(i, 3):\n"
@@ -3677,11 +3065,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("for (var i = 0; i < 3; i++; i++) total += i;", indent="")
 
     def test_for_continue_runs_operation_clause(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "for (i = 0; i < 3; i++) begin if skip begin continue; end score += i; end",
-                indent="",
-            ),
+        self._assert_code(
+            "for (i = 0; i < 3; i++) begin if skip begin continue; end score += i; end",
             "i = 0\n"
             "while GMRuntime.gml_lt(i, 3):\n"
             "\tif GMRuntime.gml_bool(skip):\n"
@@ -3692,35 +3077,23 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_transpiles_var_assignments(self):
-        self.assertEqual(
-            transpile_gml_code("var x = a + b * c;", indent=""),
-            "var x = GMRuntime.gml_add(a, GMRuntime.gml_mul(b, c))",
-        )
-        self.assertEqual(
-            transpile_gml_code("var x := 1;", indent=""),
-            "var x = 1",
-        )
+        self._assert_code("var x = a + b * c;", "var x = GMRuntime.gml_add(a, GMRuntime.gml_mul(b, c))")
+        self._assert_code("var x := 1;", "var x = 1")
 
     def test_transpiles_multiple_var_assignments(self):
-        self.assertEqual(
-            transpile_gml_code("var x = 1, y = x + 2;", indent=""),
-            "var x = 1\nvar y = GMRuntime.gml_add(x, 2)",
-        )
+        self._assert_code("var x = 1, y = x + 2;", "var x = 1\nvar y = GMRuntime.gml_add(x, 2)")
 
     def test_unassigned_local_vars_initialize_to_gml_undefined(self):
-        self.assertEqual(
-            transpile_gml_code("var _i, _num = 24.5, _str;", indent=""),
+        self._assert_code(
+            "var _i, _num = 24.5, _str;",
             "var _i = GMRuntime.gml_undefined()\n"
             "var _num = 24.5\n"
             "var _str = GMRuntime.gml_undefined()",
         )
 
     def test_redeclared_local_vars_lower_to_assignments(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "var x = 1; var x = 2; if ready { var x = 3; var x; } if retry { var x = 4; }",
-                indent="",
-            ),
+        self._assert_code(
+            "var x = 1; var x = 2; if ready { var x = 3; var x; } if retry { var x = 4; }",
             "var x = 1\n"
             "x = 2\n"
             "if GMRuntime.gml_bool(ready):\n"
@@ -3731,11 +3104,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_nested_local_vars_are_hoisted_to_function_scope(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "if ready { var color = c_red; } else { var color = c_blue; } draw_set_color(color);",
-                indent="",
-            ),
+        self._assert_code(
+            "if ready { var color = c_red; } else { var color = c_blue; } draw_set_color(color);",
             "var color = GMRuntime.gml_undefined()\n"
             "if GMRuntime.gml_bool(ready):\n"
             "\tcolor = 0x0000ff\n"
@@ -3745,8 +3115,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_nested_function_local_vars_do_not_hoist_to_enclosing_scope(self):
-        self.assertEqual(
-            transpile_gml_code("var fn = function() { var inner = 1; return inner; };", indent=""),
+        self._assert_code(
+            "var fn = function() { var inner = 1; return inner; };",
             "var fn = GMRuntime.gml_receiver_method(self, func("
             "_gml_method_self = null, _gml_method_other = null):\n"
             "\tvar inner = 1\n"
@@ -3755,61 +3125,49 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_unknown_reads_remain_runtime_or_compile_errors(self):
-        self.assertEqual(
-            transpile_gml_expression("missing_value"),
-            "missing_value",
-        )
-        self.assertEqual(
-            transpile_gml_code("var explicit; value = missing_value;", indent=""),
+        self._assert_expression("missing_value", "missing_value")
+        self._assert_code(
+            "var explicit; value = missing_value;",
             "var explicit = GMRuntime.gml_undefined()\nvalue = missing_value",
         )
 
     def test_local_var_lifetime_does_not_leak_between_transpiler_calls(self):
-        self.assertEqual(transpile_gml_code("var x = 1;", indent=""), "var x = 1")
-        self.assertEqual(
-            transpile_gml_code("x += 1;", indent=""),
-            "position.x = GMRuntime.gml_add(position.x, 1)",
-        )
+        self._assert_code("var x = 1;", "var x = 1")
+        self._assert_code("x += 1;", "position.x = GMRuntime.gml_add(position.x, 1)")
 
     def test_transpiles_compound_assignments(self):
-        self.assertEqual(
-            transpile_gml_code("x += y * 2;", indent=""),
-            "position.x = GMRuntime.gml_add(position.x, GMRuntime.gml_mul(position.y, 2))",
-        )
-        self.assertEqual(
-            transpile_gml_code("flags |= mask; flags &= keep; flags ^= toggle;", indent=""),
+        self._assert_code("x += y * 2;", "position.x = GMRuntime.gml_add(position.x, GMRuntime.gml_mul(position.y, 2))")
+        self._assert_code(
+            "flags |= mask; flags &= keep; flags ^= toggle;",
             "flags = GMRuntime.gml_bit_or(flags, mask)\n"
             "flags = GMRuntime.gml_bit_and(flags, keep)\n"
             "flags = GMRuntime.gml_bit_xor(flags, toggle)",
         )
-        self.assertEqual(
-            transpile_gml_code("score := 10;", indent=""),
-            "score = 10",
-        )
+        self._assert_code("score := 10;", "score = 10")
 
     def test_transpiles_chained_assignment_results(self):
-        self.assertEqual(
-            transpile_gml_code("a = b = c;", indent=""),
+        self._assert_code(
+            "a = b = c;",
             "var _gml_assignment_value_0 = c\n"
             "b = _gml_assignment_value_0\n"
             "a = _gml_assignment_value_0",
         )
-        self.assertEqual(
-            transpile_gml_code("a = b += 1;", indent=""),
+        self._assert_code(
+            "a = b += 1;",
             "var _gml_assignment_value_0 = GMRuntime.gml_add(b, 1)\n"
             "b = _gml_assignment_value_0\n"
             "a = _gml_assignment_value_0",
         )
-        self.assertEqual(
-            transpile_gml_code("a = b ??= 1;", indent=""),
+        self._assert_code(
+            "a = b ??= 1;",
             "var _gml_assignment_value_0 = b\n"
             "if GMRuntime.gml_is_nullish(_gml_assignment_value_0):\n"
             "\t_gml_assignment_value_0 = 1\n"
             "\tb = _gml_assignment_value_0\n"
             "a = _gml_assignment_value_0",
         )
-        self.assertEqual(
-            transpile_gml_code("items[next_index()] = b = c;", indent=""),
+        self._assert_code(
+            "items[next_index()] = b = c;",
             'var _gml_array_index_0 = GMRuntime.gml_call_named("next_index", [], self, other)\n'
             "var _gml_assignment_value_1 = c\n"
             "b = _gml_assignment_value_1\n"
@@ -3817,8 +3175,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_chained_nullish_assignment_keeps_a_multi_line_method_inside_its_block(self):
-        self.assertEqual(
-            transpile_gml_code("a = b ??= [function() { return 1; }, function() { var c = 2; return c; }];", indent=""),
+        self._assert_code(
+            "a = b ??= [function() { return 1; }, function() { var c = 2; return c; }];",
             "var _gml_assignment_value_0 = b\n"
             "if GMRuntime.gml_is_nullish(_gml_assignment_value_0):\n"
             "\t_gml_assignment_value_0 = [GMRuntime.gml_receiver_method(self, func(_gml_method_self = null, _gml_method_other = null): return 1), "
@@ -3847,14 +3205,11 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_expression(f"function({'a' * 65}) {{ return 0; }}")
 
     def test_sanitizes_gdscript_reserved_local_names(self):
-        self.assertEqual(
-            transpile_gml_code("var match = 1; match += 1;", indent=""),
-            "var match_ = 1\nmatch_ = GMRuntime.gml_add(match_, 1)",
-        )
+        self._assert_code("var match = 1; match += 1;", "var match_ = 1\nmatch_ = GMRuntime.gml_add(match_, 1)")
 
     def test_sanitizes_generated_helper_name_collisions(self):
-        self.assertEqual(
-            transpile_gml_code("var _gml_switch_value_0 = 1; _gml_switch_value_0 += 1;", indent=""),
+        self._assert_code(
+            "var _gml_switch_value_0 = 1; _gml_switch_value_0 += 1;",
             "var gml_user_gml_switch_value_0 = 1\n"
             "gml_user_gml_switch_value_0 = GMRuntime.gml_add(gml_user_gml_switch_value_0, 1)",
         )
@@ -3896,6 +3251,16 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         with self.assertRaisesRegex(GMLTranspileError, "collides with a global and asset name"):
             transpile_gml_expression("shared_name", global_names={"shared_name"}, asset_names={"shared_name"})
 
+    def test_resource_arguments_validate_names_before_selecting_assets(self):
+        names = {"shared_name"}
+        for call in ("audio_play_sound((shared_name), 1, 0)", "room_goto(shared_name)"):
+            with self.subTest(call=call), self.assertRaisesRegex(GMLTranspileError, "collides with a global"):
+                transpile_gml_expression(call, global_names=names, asset_names=names)
+        self.assertEqual(
+            transpile_gml_expression("instance_exists(shared_name)", global_names=names, asset_names=names),
+            'GMRuntime.gml_instance_exists(GMRuntime.gml_asset_get_index("shared_name"))',
+        )
+
     def test_instance_object_selector_arguments_use_asset_registry_ids(self):
         asset_names = {"o_enemy"}
 
@@ -3913,10 +3278,7 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             'GMRuntime.gml_instance_create_depth(0, 0, -1, GMRuntime.gml_asset_get_index("o_enemy"), self, '
             'GMRuntime.gml_struct({"hp": 3}))',
         )
-        self.assertEqual(
-            transpile_gml_expression("instance_destroy()"),
-            "GMRuntime.gml_instance_destroy(self)",
-        )
+        self._assert_expression("instance_destroy()", "GMRuntime.gml_instance_destroy(self)")
         # instance_change acts on the calling instance.
         self.assertEqual(
             transpile_gml_code("instance_change(o_enemy, true);", indent="", asset_names=asset_names),
@@ -4243,10 +3605,7 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("o_enemy.hp = 0;", indent="", asset_names=asset_names),
             'GMRuntime.gml_selector_set(GMRuntime.gml_asset_get_index("o_enemy"), "hp", 0)',
         )
-        self.assertEqual(
-            transpile_gml_code("enemy_id.hp = 10;", indent=""),
-            'GMRuntime.gml_selector_set(enemy_id, "hp", 10)',
-        )
+        self._assert_code("enemy_id.hp = 10;", 'GMRuntime.gml_selector_set(enemy_id, "hp", 10)')
 
     def test_collision_queries_pass_self_and_selector_arguments(self):
         asset_names = {"o_wall"}
@@ -4315,27 +3674,21 @@ class TestGMLStatementTranspiler(unittest.TestCase):
     def test_free_empty_list_and_ellipse_collision_queries_pass_self(self):
         asset_names = {"o_wall"}
 
-        self.assertEqual(
-            transpile_gml_expression("place_free(x + 1, y)"),
+        self._assert_expression(
+            "place_free(x + 1, y)",
             "GMRuntime.gml_place_free(self, GMRuntime.gml_add(position.x, 1), position.y)",
         )
-        self.assertEqual(
-            transpile_gml_expression("place_empty(x, y)"),
-            "GMRuntime.gml_place_empty(self, position.x, position.y)",
-        )
+        self._assert_expression("place_empty(x, y)", "GMRuntime.gml_place_empty(self, position.x, position.y)")
         self.assertEqual(
             transpile_gml_expression("place_empty(x, y, o_wall)", asset_names=asset_names),
             'GMRuntime.gml_place_empty(self, position.x, position.y, GMRuntime.gml_asset_get_index("o_wall"))',
         )
-        self.assertEqual(
-            transpile_gml_expression("position_empty(mouse_x, mouse_y)"),
+        self._assert_expression(
+            "position_empty(mouse_x, mouse_y)",
             'GMRuntime.gml_position_empty(self, GMRuntime.gml_builtin_global("mouse_x"), '
             'GMRuntime.gml_builtin_global("mouse_y"))',
         )
-        self.assertEqual(
-            transpile_gml_expression("distance_to_point(10, 20)"),
-            "GMRuntime.gml_distance_to_point(self, 10, 20)",
-        )
+        self._assert_expression("distance_to_point(10, 20)", "GMRuntime.gml_distance_to_point(self, 10, 20)")
         self.assertEqual(
             transpile_gml_expression("collision_ellipse(0, 0, 10, 8, o_wall, true, true)", asset_names=asset_names),
             'GMRuntime.gml_collision_ellipse(self, 0, 0, 10, 8, GMRuntime.gml_asset_get_index("o_wall"), true, true)',
@@ -4351,94 +3704,73 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_expression("instance_place_list(x, y, o_wall, hits, true)", asset_names=asset_names),
             'GMRuntime.gml_instance_place_list(self, position.x, position.y, GMRuntime.gml_asset_get_index("o_wall"), hits, true)',
         )
-        self.assertEqual(
-            transpile_gml_expression("instance_position_list(4, 5, all, hits, false)"),
+        self._assert_expression(
+            "instance_position_list(4, 5, all, hits, false)",
             "GMRuntime.gml_instance_position_list(self, 4, 5, GMRuntime.gml_instance_all(), hits, false)",
         )
 
     def test_builtin_instance_members_use_runtime_lookups(self):
-        self.assertEqual(
-            transpile_gml_expression("bbox_bottom <= platform.bbox_top"),
+        self._assert_expression(
+            "bbox_bottom <= platform.bbox_top",
             'GMRuntime.gml_lte(GMRuntime.gml_struct_get(self, "bbox_bottom"), '
             'GMRuntime.gml_selector_get(platform, "bbox_top"))',
         )
-        self.assertEqual(
-            transpile_gml_expression("x + sprite_width - other.sprite_xoffset"),
+        self._assert_expression(
+            "x + sprite_width - other.sprite_xoffset",
             'GMRuntime.gml_sub(GMRuntime.gml_add(position.x, GMRuntime.gml_struct_get(self, "sprite_width")), '
             'GMRuntime.gml_selector_get(other, "sprite_xoffset"))',
         )
-        self.assertEqual(
-            transpile_gml_code("with (all) h = sprite_height + sprite_yoffset;", indent=""),
+        self._assert_code(
+            "with (all) h = sprite_height + sprite_yoffset;",
             "for _gml_with_target_0 in GMRuntime.gml_with_targets(GMRuntime.gml_instance_all(), self, other):\n"
             '\tGMRuntime.gml_variable_instance_set(_gml_with_target_0, "h", GMRuntime.gml_add('
             'GMRuntime.gml_variable_instance_get(_gml_with_target_0, "sprite_height"), '
             'GMRuntime.gml_variable_instance_get(_gml_with_target_0, "sprite_yoffset")))',
         )
-        self.assertEqual(
-            transpile_gml_code("with (all) left = bbox_left;", indent=""),
+        self._assert_code(
+            "with (all) left = bbox_left;",
             "for _gml_with_target_0 in GMRuntime.gml_with_targets(GMRuntime.gml_instance_all(), self, other):\n"
             '\tGMRuntime.gml_variable_instance_set(_gml_with_target_0, "left", '
             'GMRuntime.gml_variable_instance_get(_gml_with_target_0, "bbox_left"))',
         )
-        self.assertEqual(
-            transpile_gml_code("other.hp -= 1; x = other.x; other.speed = 3;", indent=""),
+        self._assert_code(
+            "other.hp -= 1; x = other.x; other.speed = 3;",
             'GMRuntime.gml_selector_update(other, "hp", func(_gml_selector_value_0): '
             "return GMRuntime.gml_sub(_gml_selector_value_0, 1))\n"
             'position.x = GMRuntime.gml_selector_get(other, "x")\n'
             'GMRuntime.gml_selector_set(other, "speed", 3)',
         )
-        self.assertEqual(
-            transpile_gml_code("self.speed = 3; total = self.hp;", indent=""),
+        self._assert_code(
+            "self.speed = 3; total = self.hp;",
             'GMRuntime.gml_selector_set(self, "speed", 3)\n'
             "total = self.hp",
         )
 
     def test_motion_helpers_pass_self_and_sync_motion_assignments(self):
-        self.assertEqual(
-            transpile_gml_expression("motion_set(180, 4)"),
-            "GMRuntime.gml_motion_set(self, 180, 4)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("motion_add(90, 2)"),
-            "GMRuntime.gml_motion_add(self, 90, 2)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("move_towards_point(target_x, target_y, 3)"),
+        self._assert_expression("motion_set(180, 4)", "GMRuntime.gml_motion_set(self, 180, 4)")
+        self._assert_expression("motion_add(90, 2)", "GMRuntime.gml_motion_add(self, 90, 2)")
+        self._assert_expression(
+            "move_towards_point(target_x, target_y, 3)",
             "GMRuntime.gml_move_towards_point(self, target_x, target_y, 3)",
         )
-        self.assertEqual(
-            transpile_gml_expression("move_contact_solid(0, 100)"),
-            "GMRuntime.gml_move_contact_solid(self, 0, 100)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("move_bounce_all(true)"),
-            "GMRuntime.gml_move_bounce_all(self, true)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("place_snapped(16, 16)"),
-            "GMRuntime.gml_place_snapped(self, 16, 16)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("move_outside_solid(90, -1)"),
-            "GMRuntime.gml_move_outside_solid(self, 90, -1)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("move_outside_all(180, 8)"),
-            "GMRuntime.gml_move_outside_all(self, 180, 8)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("move_wrap(true, false, sprite_get_width(spr))"),
+        self._assert_expression("move_contact_solid(0, 100)", "GMRuntime.gml_move_contact_solid(self, 0, 100)")
+        self._assert_expression("move_bounce_all(true)", "GMRuntime.gml_move_bounce_all(self, true)")
+        self._assert_expression("place_snapped(16, 16)", "GMRuntime.gml_place_snapped(self, 16, 16)")
+        self._assert_expression("move_outside_solid(90, -1)", "GMRuntime.gml_move_outside_solid(self, 90, -1)")
+        self._assert_expression("move_outside_all(180, 8)", "GMRuntime.gml_move_outside_all(self, 180, 8)")
+        self._assert_expression(
+            "move_wrap(true, false, sprite_get_width(spr))",
             "GMRuntime.gml_move_wrap(self, true, false, GMRuntime.gml_sprite_get_width(spr))",
         )
-        self.assertEqual(
-            transpile_gml_code("speed = 5; direction = 90; hspeed += 2; vspeed--;", indent=""),
+        self._assert_code(
+            "speed = 5; direction = 90; hspeed += 2; vspeed--;",
             "GMRuntime.gml_motion_set_speed(self, 5)\n"
             "GMRuntime.gml_motion_set_direction(self, 90)\n"
             "GMRuntime.gml_motion_set_hspeed(self, GMRuntime.gml_add(hspeed, 2))\n"
             "GMRuntime.gml_motion_set_vspeed(self, GMRuntime.gml_sub(vspeed, 1))",
         )
-        self.assertEqual(
-            transpile_gml_code("with (all) speed = 3;", indent=""),
+        self._assert_code(
+            "with (all) speed = 3;",
             "for _gml_with_target_0 in GMRuntime.gml_with_targets(GMRuntime.gml_instance_all(), self, other):\n"
             "\tGMRuntime.gml_motion_set_speed(_gml_with_target_0, 3)",
         )
@@ -4486,10 +3818,7 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_expression("path_start(path_patrol, 4, 0, false)", asset_names=asset_names),
             'GMRuntime.gml_path_start(self, GMRuntime.gml_asset_get_index("path_patrol"), 4, 0, false)',
         )
-        self.assertEqual(
-            transpile_gml_expression("path_end()"),
-            "GMRuntime.gml_path_end(self)",
-        )
+        self._assert_expression("path_end()", "GMRuntime.gml_path_end(self)")
         # The Path End Action constants are GameMaker's 0..3.
         self.assertEqual(
             transpile_gml_expression("path_start(path_patrol, 4, path_action_reverse, false)", asset_names=asset_names),
@@ -4541,7 +3870,7 @@ class TestGMLStatementTranspiler(unittest.TestCase):
                     transpile_gml_expression(f"{name}(path_patrol{arguments})", asset_names=asset_names),
                     f'GMRuntime.gml_{name}(GMRuntime.gml_asset_get_index("path_patrol"){arguments})',
                 )
-        self.assertEqual(transpile_gml_expression("path_add()"), "GMRuntime.gml_path_add()")
+        self._assert_expression("path_add()", "GMRuntime.gml_path_add()")
         for name in ("path_assign", "path_append"):
             with self.subTest(name=name):
                 self.assertEqual(
@@ -4549,8 +3878,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
                     f'GMRuntime.gml_{name}(GMRuntime.gml_asset_get_index("path_patrol"), '
                     'GMRuntime.gml_asset_get_index("path_patrol"))',
                 )
-        self.assertEqual(
-            transpile_gml_expression("mp_grid_create(0, 0, 4, 4, 16, 16)"),
+        self._assert_expression(
+            "mp_grid_create(0, 0, 4, 4, 16, 16)",
             "GMRuntime.gml_mp_grid_create(0, 0, 4, 4, 16, 16)",
         )
         self.assertEqual(
@@ -4562,17 +3891,14 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_basic_draw_helpers_lower_to_runtime_context(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "draw_set_color(c_red); draw_set_alpha(0.5); draw_set_line_width(2); "
-                "draw_line(0, 0, 10, 10); draw_rectangle(0, 0, 8, 8, false); "
-                "draw_line_width(0, 0, 10, 10, 3); "
-                "draw_rectangle_color(0, 0, 8, 8, c_red, c_white, c_blue, c_black, false); "
-                "draw_circle_color(4, 4, 2, c_white, c_black, false); "
-                "draw_circle(4, 4, 2, true); draw_triangle(0, 0, 4, 0, 0, 4, false); "
-                "draw_point(1, 1); draw_clear(c_black); seen = draw_get_alpha();",
-                indent="",
-            ),
+        self._assert_code(
+            "draw_set_color(c_red); draw_set_alpha(0.5); draw_set_line_width(2); "
+            "draw_line(0, 0, 10, 10); draw_rectangle(0, 0, 8, 8, false); "
+            "draw_line_width(0, 0, 10, 10, 3); "
+            "draw_rectangle_color(0, 0, 8, 8, c_red, c_white, c_blue, c_black, false); "
+            "draw_circle_color(4, 4, 2, c_white, c_black, false); "
+            "draw_circle(4, 4, 2, true); draw_triangle(0, 0, 4, 0, 0, 4, false); "
+            "draw_point(1, 1); draw_clear(c_black); seen = draw_get_alpha();",
             "GMRuntime.gml_draw_set_color(0x0000ff)\n"
             "GMRuntime.gml_draw_set_alpha(0.5)\n"
             "GMRuntime.gml_draw_set_line_width(2)\n"
@@ -4594,18 +3920,15 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_expression("distance_to_object(o_enemy)", asset_names=asset_names),
             'GMRuntime.gml_distance_to_object(self, GMRuntime.gml_asset_get_index("o_enemy"))',
         )
-        self.assertEqual(
-            transpile_gml_expression("matrix_build_lookat(0, 0, -10, 0, 0, 0, 0, 1, 0)"),
+        self._assert_expression(
+            "matrix_build_lookat(0, 0, -10, 0, 0, 0, 0, 1, 0)",
             "GMRuntime.gml_matrix_build_lookat(0, 0, -10, 0, 0, 0, 0, 1, 0)",
         )
-        self.assertEqual(
-            transpile_gml_expression("matrix_build_projection_ortho(320, 180, 1, 1000)"),
+        self._assert_expression(
+            "matrix_build_projection_ortho(320, 180, 1, 1000)",
             "GMRuntime.gml_matrix_build_projection_ortho(320, 180, 1, 1000)",
         )
-        self.assertEqual(
-            transpile_gml_expression("make_color_rgb(255, 128, 0)"),
-            "GMRuntime.gml_make_color_rgb(255, 128, 0)",
-        )
+        self._assert_expression("make_color_rgb(255, 128, 0)", "GMRuntime.gml_make_color_rgb(255, 128, 0)")
 
     def test_sprite_and_text_draw_helpers_lower_assets_and_state(self):
         asset_names = {"fnt_main", "spr_player", "tiles_world"}
@@ -4647,25 +3970,22 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_surface_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "surf = surface_create(64, 32, surface_rgba8unorm);"
-                "exists = surface_exists(surf);"
-                "ok = surface_set_target(surf);"
-                "draw_clear(c_black);"
-                "surface_reset_target();"
-                "w = surface_get_width(surf); h = surface_get_height(surf);"
-                "draw_surface_ext(surf, 0, 0, 2, 2, 0, c_white, 1);"
-                "surface_copy(surf, 1, 2, application_surface);"
-                'surface_save(surf, "shot.png");'
-                "application_surface_enable(false);"
-                "application_surface_draw_enable(false);"
-                "app_ok = application_surface_is_enabled();"
-                "draw_ok = application_surface_is_draw_enabled();"
-                "pos = application_get_position();"
-                "surface_free(surf);",
-                indent="",
-            ),
+        self._assert_code(
+            "surf = surface_create(64, 32, surface_rgba8unorm);"
+            "exists = surface_exists(surf);"
+            "ok = surface_set_target(surf);"
+            "draw_clear(c_black);"
+            "surface_reset_target();"
+            "w = surface_get_width(surf); h = surface_get_height(surf);"
+            "draw_surface_ext(surf, 0, 0, 2, 2, 0, c_white, 1);"
+            "surface_copy(surf, 1, 2, application_surface);"
+            'surface_save(surf, "shot.png");'
+            "application_surface_enable(false);"
+            "application_surface_draw_enable(false);"
+            "app_ok = application_surface_is_enabled();"
+            "draw_ok = application_surface_is_draw_enabled();"
+            "pos = application_get_position();"
+            "surface_free(surf);",
             "surf = GMRuntime.gml_surface_create(64, 32, 0)\n"
             "exists = GMRuntime.gml_surface_exists(surf)\n"
             "ok = GMRuntime.gml_surface_set_target(surf)\n"
@@ -4826,31 +4146,31 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_transpiles_array_assignments_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_code("items[index] = score + 1;", indent=""),
+        self._assert_code(
+            "items[index] = score + 1;",
             "GMRuntime.gml_array_set(items, index, GMRuntime.gml_add(score, 1))",
         )
-        self.assertEqual(
-            transpile_gml_code("items[index] += 1;", indent=""),
+        self._assert_code(
+            "items[index] += 1;",
             "GMRuntime.gml_array_set(items, index, "
             "GMRuntime.gml_add(GMRuntime.gml_array_get(items, index), 1))",
         )
-        self.assertEqual(
-            transpile_gml_code("items[next_index()] += value;", indent=""),
+        self._assert_code(
+            "items[next_index()] += value;",
             'var _gml_array_index_0 = GMRuntime.gml_call_named("next_index", [], self, other)\n'
             "GMRuntime.gml_array_set(items, _gml_array_index_0, "
             "GMRuntime.gml_add(GMRuntime.gml_array_get(items, _gml_array_index_0), value))",
         )
-        self.assertEqual(
-            transpile_gml_code('global.telephonenumber[3] = "";', indent=""),
+        self._assert_code(
+            'global.telephonenumber[3] = "";',
             'var _gml_array_target_0 = GMRuntime.gml_selector_get(GMRuntime.gml_global_scope(), "telephonenumber")\n'
             "if GMRuntime.is_undefined(_gml_array_target_0):\n"
             "\t_gml_array_target_0 = []\n"
             'GMRuntime.gml_array_set(_gml_array_target_0, 3, "")\n'
             'GMRuntime.gml_selector_set(GMRuntime.gml_global_scope(), "telephonenumber", _gml_array_target_0)',
         )
-        self.assertEqual(
-            transpile_gml_code("player.inventory[slot] = item;", indent=""),
+        self._assert_code(
+            "player.inventory[slot] = item;",
             'var _gml_array_target_0 = GMRuntime.gml_selector_get(player, "inventory")\n'
             "if GMRuntime.is_undefined(_gml_array_target_0):\n"
             "\t_gml_array_target_0 = []\n"
@@ -4859,70 +4179,55 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_transpiles_lts_direct_array_accessors(self):
-        self.assertEqual(
-            transpile_gml_expression("items[@ index]"),
-            "GMRuntime.gml_array_get(items, index)",
-        )
-        self.assertEqual(
-            transpile_gml_code("_dst[@ _i] = _dst_value;", indent=""),
-            "GMRuntime.gml_array_set(_dst, _i, _dst_value)",
-        )
-        self.assertEqual(
-            transpile_gml_code(
-                "_tokens[@ array_length(_tokens)] = [value];",
-                indent="",
-            ),
+        self._assert_expression("items[@ index]", "GMRuntime.gml_array_get(items, index)")
+        self._assert_code("_dst[@ _i] = _dst_value;", "GMRuntime.gml_array_set(_dst, _i, _dst_value)")
+        self._assert_code(
+            "_tokens[@ array_length(_tokens)] = [value];",
             "GMRuntime.gml_array_set(_tokens, "
             "GMRuntime.gml_array_length(_tokens), [value])",
         )
 
     def test_transpiles_multidimensional_array_assignments(self):
-        self.assertEqual(
-            transpile_gml_code("grid[x][y] = value;", indent=""),
+        self._assert_code(
+            "grid[x][y] = value;",
             "GMRuntime.gml_array_set(GMRuntime.gml_array_get(grid, position.x), position.y, value)",
         )
 
     def test_transpiles_struct_member_assignments_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_code("mystruct.a = 20;", indent=""),
-            'GMRuntime.gml_selector_set(mystruct, "a", 20)',
-        )
-        self.assertEqual(
-            transpile_gml_code('mystruct[$ "x"] = score + 1;', indent=""),
+        self._assert_code("mystruct.a = 20;", 'GMRuntime.gml_selector_set(mystruct, "a", 20)')
+        self._assert_code(
+            'mystruct[$ "x"] = score + 1;',
             'GMRuntime.gml_struct_set(mystruct, "x", GMRuntime.gml_add(score, 1))',
         )
-        self.assertEqual(
-            transpile_gml_code("mystruct.a += 1;", indent=""),
+        self._assert_code(
+            "mystruct.a += 1;",
             'GMRuntime.gml_selector_update(mystruct, "a", '
             'func(_gml_selector_value_0): return GMRuntime.gml_add(_gml_selector_value_0, 1))',
         )
-        self.assertEqual(
-            transpile_gml_code("mystruct.a ??= 1;", indent=""),
-            'GMRuntime.gml_selector_set_if_nullish(mystruct, "a", func(): return 1)',
-        )
-        self.assertEqual(
-            transpile_gml_code("mystruct.a++;", indent=""),
+        self._assert_code("mystruct.a ??= 1;", 'GMRuntime.gml_selector_set_if_nullish(mystruct, "a", func(): return 1)')
+        self._assert_code(
+            "mystruct.a++;",
             'GMRuntime.gml_selector_update(mystruct, "a", '
             'func(_gml_selector_value_0): return GMRuntime.gml_add(_gml_selector_value_0, 1))',
         )
-        self.assertEqual(
-            transpile_gml_code("get_struct().a += 1;", indent=""),
+        self._assert_code(
+            "get_struct().a += 1;",
             'var _gml_selector_target_0 = GMRuntime.gml_call_named("get_struct", [], self, other)\n'
             'GMRuntime.gml_selector_update(_gml_selector_target_0, "a", '
             'func(_gml_selector_value_1): return GMRuntime.gml_add(_gml_selector_value_1, 1))',
         )
 
     def test_array_assignment_aliases_preserve_reference_mutation(self):
-        self.assertEqual(
-            transpile_gml_code("items = [1, 2]; alias = items; alias[0] = 9;", indent=""),
+        self._assert_code(
+            "items = [1, 2]; alias = items; alias[0] = 9;",
             "items = [1, 2]\n"
             "alias = items\n"
             "GMRuntime.gml_array_set(alias, 0, 9)",
         )
 
     def test_struct_assignment_aliases_preserve_reference_mutation(self):
-        self.assertEqual(
-            transpile_gml_code("mystruct = {a: 1}; alias = mystruct; alias.a = 2; value = mystruct.a;", indent=""),
+        self._assert_code(
+            "mystruct = {a: 1}; alias = mystruct; alias.a = 2; value = mystruct.a;",
             'mystruct = GMRuntime.gml_struct({"a": 1})\n'
             "alias = mystruct\n"
             'GMRuntime.gml_selector_set(alias, "a", 2)\n'
@@ -4930,20 +4235,17 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_struct_function_arguments_pass_reference_without_clone(self):
-        self.assertEqual(
-            transpile_gml_code("mystruct = {a: 1}; mutate_struct(mystruct); value = mystruct.a;", indent=""),
+        self._assert_code(
+            "mystruct = {a: 1}; mutate_struct(mystruct); value = mystruct.a;",
             'mystruct = GMRuntime.gml_struct({"a": 1})\n'
             'GMRuntime.gml_call_named("mutate_struct", [mystruct], self, other)\n'
             'value = GMRuntime.gml_selector_get(mystruct, "a")',
         )
 
     def test_function_argument_reassignment_does_not_mutate_caller_value(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "var try_to_modify_value = function(argument0) { argument0 = 2; }; "
-                "value = 1; try_to_modify_value(value); result = value;",
-                indent="",
-            ),
+        self._assert_code(
+            "var try_to_modify_value = function(argument0) { argument0 = 2; }; "
+            "value = 1; try_to_modify_value(value); result = value;",
             "var try_to_modify_value = GMRuntime.gml_receiver_method(self, "
             "func(_gml_method_self = null, _gml_method_other = null, "
             "argument0 = null):\n"
@@ -4957,12 +4259,9 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_array_function_arguments_pass_reference_without_clone(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "var try_to_modify_array = function(argument0) { array_push(argument0, 2); }; "
-                "items = [1]; try_to_modify_array(items); value = items[1];",
-                indent="",
-            ),
+        self._assert_code(
+            "var try_to_modify_array = function(argument0) { array_push(argument0, 2); }; "
+            "items = [1]; try_to_modify_array(items); value = items[1];",
             "var try_to_modify_array = GMRuntime.gml_receiver_method(self, "
             "func(_gml_method_self = null, _gml_method_other = null, "
             "argument0 = null):\n"
@@ -4976,68 +4275,35 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_array_assignment_to_undefined_releases_reference(self):
-        self.assertEqual(
-            transpile_gml_code("items = [1, 2]; items = undefined;", indent=""),
-            "items = [1, 2]\nitems = GMRuntime.gml_undefined()",
-        )
+        self._assert_code("items = [1, 2]; items = undefined;", "items = [1, 2]\nitems = GMRuntime.gml_undefined()")
 
     def test_transpiles_array_create(self):
-        self.assertEqual(
-            transpile_gml_code("arr = array_create(5);", indent=""),
-            "arr = GMRuntime.gml_array_create(5)",
-        )
-        self.assertEqual(
-            transpile_gml_code("arr = array_create(5, 0);", indent=""),
-            "arr = GMRuntime.gml_array_create(5, 0)",
-        )
+        self._assert_code("arr = array_create(5);", "arr = GMRuntime.gml_array_create(5)")
+        self._assert_code("arr = array_create(5, 0);", "arr = GMRuntime.gml_array_create(5, 0)")
 
     def test_transpiles_array_length_1d(self):
-        self.assertEqual(
-            transpile_gml_code("n = array_length_1d(arr);", indent=""),
-            "n = GMRuntime.gml_array_length_1d(arr)",
-        )
+        self._assert_code("n = array_length_1d(arr);", "n = GMRuntime.gml_array_length_1d(arr)")
 
     def test_transpiles_array_length(self):
-        self.assertEqual(
-            transpile_gml_code("n = array_length(arr);", indent=""),
-            "n = GMRuntime.gml_array_length(arr)",
-        )
+        self._assert_code("n = array_length(arr);", "n = GMRuntime.gml_array_length(arr)")
 
     def test_transpiles_array_resize(self):
-        self.assertEqual(
-            transpile_gml_code("array_resize(arr, 10);", indent=""),
-            "GMRuntime.gml_array_resize(arr, 10)",
-        )
+        self._assert_code("array_resize(arr, 10);", "GMRuntime.gml_array_resize(arr, 10)")
 
     def test_transpiles_array_pop(self):
-        self.assertEqual(
-            transpile_gml_code("val = array_pop(arr);", indent=""),
-            "val = GMRuntime.gml_array_pop(arr)",
-        )
+        self._assert_code("val = array_pop(arr);", "val = GMRuntime.gml_array_pop(arr)")
 
     def test_transpiles_array_push_back(self):
-        self.assertEqual(
-            transpile_gml_code("array_push_back(arr, 42);", indent=""),
-            "GMRuntime.gml_array_push_back(arr, 42)",
-        )
+        self._assert_code("array_push_back(arr, 42);", "GMRuntime.gml_array_push_back(arr, 42)")
 
     def test_transpiles_array_insert(self):
-        self.assertEqual(
-            transpile_gml_code("array_insert(arr, 0, 42);", indent=""),
-            "GMRuntime.gml_array_insert(arr, 0, 42)",
-        )
+        self._assert_code("array_insert(arr, 0, 42);", "GMRuntime.gml_array_insert(arr, 0, 42)")
 
     def test_transpiles_array_delete(self):
-        self.assertEqual(
-            transpile_gml_code("array_delete(arr, 0, 3);", indent=""),
-            "GMRuntime.gml_array_delete(arr, 0, 3)",
-        )
-        self.assertEqual(
-            transpile_gml_code(
-                "array_delete(_nameArray, "
-                "__SnapToJSONArrayFindIndex(_nameArray, _name), 1);",
-                indent="",
-            ),
+        self._assert_code("array_delete(arr, 0, 3);", "GMRuntime.gml_array_delete(arr, 0, 3)")
+        self._assert_code(
+            "array_delete(_nameArray, "
+            "__SnapToJSONArrayFindIndex(_nameArray, _name), 1);",
             'GMRuntime.gml_array_delete(_nameArray, '
             'GMRuntime.gml_call_named("__SnapToJSONArrayFindIndex", '
             '[_nameArray, _name], self, other), 1)',
@@ -5049,20 +4315,11 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("array_delete(arr, 0);", indent="")
 
     def test_transpiles_array_sort(self):
-        self.assertEqual(
-            transpile_gml_code("array_sort(arr, true);", indent=""),
-            "GMRuntime.gml_array_sort(arr, true, self, other)",
-        )
-        self.assertEqual(
-            transpile_gml_code("array_sort(arr, comparator);", indent=""),
-            "GMRuntime.gml_array_sort(arr, comparator, self, other)",
-        )
-        self.assertEqual(
-            transpile_gml_code(
-                "array_sort(arr, function(current, next) "
-                "{ return current - next; });",
-                indent="",
-            ),
+        self._assert_code("array_sort(arr, true);", "GMRuntime.gml_array_sort(arr, true, self, other)")
+        self._assert_code("array_sort(arr, comparator);", "GMRuntime.gml_array_sort(arr, comparator, self, other)")
+        self._assert_code(
+            "array_sort(arr, function(current, next) "
+            "{ return current - next; });",
             "GMRuntime.gml_array_sort(arr, GMRuntime.gml_receiver_method(self, "
             "func(_gml_method_self = null, _gml_method_other = null, "
             "current = null, next = null):\n"
@@ -5083,52 +4340,32 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("array_sort(arr, true, false);", indent="")
 
     def test_transpiles_array_shuffle(self):
-        self.assertEqual(
-            transpile_gml_code("array_shuffle(arr);", indent=""),
-            "GMRuntime.gml_array_shuffle(arr)",
-        )
+        self._assert_code("array_shuffle(arr);", "GMRuntime.gml_array_shuffle(arr)")
 
     def test_transpiles_array_copy(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "array_copy(dest, 0, src, 0, 5);", indent=""
-            ),
-            "GMRuntime.gml_array_copy(dest, 0, src, 0, 5)",
-        )
+        self._assert_code("array_copy(dest, 0, src, 0, 5);", "GMRuntime.gml_array_copy(dest, 0, src, 0, 5)")
 
     def test_transpiles_array_concat(self):
-        self.assertEqual(
-            transpile_gml_code("result = array_concat(a, b);", indent=""),
-            "result = GMRuntime.gml_array_concat(a, b)",
-        )
+        self._assert_code("result = array_concat(a, b);", "result = GMRuntime.gml_array_concat(a, b)")
 
     def test_transpiles_array_contains(self):
-        self.assertEqual(
-            transpile_gml_code("found = array_contains(arr, 42);", indent=""),
-            "found = GMRuntime.gml_array_contains(arr, 42)",
-        )
-        self.assertEqual(
-            transpile_gml_code("found = array_contains(arr, 42, -1, -3);", indent=""),
+        self._assert_code("found = array_contains(arr, 42);", "found = GMRuntime.gml_array_contains(arr, 42)")
+        self._assert_code(
+            "found = array_contains(arr, 42, -1, -3);",
             "found = GMRuntime.gml_array_contains(arr, 42, -1, -3)",
         )
 
     def test_transpiles_array_get_index(self):
-        self.assertEqual(
-            transpile_gml_code("idx = array_get_index(arr, 42);", indent=""),
-            "idx = GMRuntime.gml_array_get_index(arr, 42)",
-        )
-        self.assertEqual(
-            transpile_gml_code("idx = array_get_index(arr, 42, 2, 3);", indent=""),
-            "idx = GMRuntime.gml_array_get_index(arr, 42, 2, 3)",
-        )
+        self._assert_code("idx = array_get_index(arr, 42);", "idx = GMRuntime.gml_array_get_index(arr, 42)")
+        self._assert_code("idx = array_get_index(arr, 42, 2, 3);", "idx = GMRuntime.gml_array_get_index(arr, 42, 2, 3)")
 
     def test_transpiles_array_find_index_with_a_predicate(self):
-        self.assertEqual(
-            transpile_gml_code("idx = array_find_index(arr, is_big);", indent=""),
+        self._assert_code(
+            "idx = array_find_index(arr, is_big);",
             "idx = GMRuntime.gml_array_find_index(arr, is_big, 0, null, self, other)",
         )
-        self.assertEqual(
-            transpile_gml_code("idx = array_find_index(arr, is_big, -1, -4);", indent=""),
+        self._assert_code(
+            "idx = array_find_index(arr, is_big, -1, -4);",
             "idx = GMRuntime.gml_array_find_index(arr, is_big, -1, -4, self, other)",
         )
         inline = transpile_gml_code(
@@ -5144,16 +4381,16 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         self.assertTrue(inline.endswith("), 0, null, self, other)"))
 
     def test_transpiles_array_foreach(self):
-        self.assertEqual(
-            transpile_gml_code("array_foreach(arr, callback);", indent=""),
+        self._assert_code(
+            "array_foreach(arr, callback);",
             "GMRuntime.gml_array_foreach(arr, callback, 0, null, self, other)",
         )
-        self.assertEqual(
-            transpile_gml_code("array_foreach(arr, callback, -2);", indent=""),
+        self._assert_code(
+            "array_foreach(arr, callback, -2);",
             "GMRuntime.gml_array_foreach(arr, callback, -2, null, self, other)",
         )
-        self.assertEqual(
-            transpile_gml_code("array_foreach(arr, callback, 3, -3);", indent=""),
+        self._assert_code(
+            "array_foreach(arr, callback, 3, -3);",
             "GMRuntime.gml_array_foreach(arr, callback, 3, -3, self, other)",
         )
         inline = transpile_gml_code(
@@ -5182,54 +4419,37 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             )
 
     def test_transpiles_array_map(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "result = array_map(arr, double);", indent=""
-            ),
+        self._assert_code(
+            "result = array_map(arr, double);",
             "result = GMRuntime.gml_array_map(arr, double, self, other)",
         )
 
     def test_transpiles_array_filter(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "result = array_filter(arr, is_odd);", indent=""
-            ),
+        self._assert_code(
+            "result = array_filter(arr, is_odd);",
             "result = GMRuntime.gml_array_filter(arr, is_odd, self, other)",
         )
 
     def test_transpiles_array_reduce(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "result = array_reduce(arr, add, 0);", indent=""
-            ),
+        self._assert_code(
+            "result = array_reduce(arr, add, 0);",
             "result = GMRuntime.gml_array_reduce(arr, add, 0, self, other)",
         )
-        self.assertEqual(
-            transpile_gml_code(
-                "result = array_reduce(arr, add);", indent=""
-            ),
+        self._assert_code(
+            "result = array_reduce(arr, add);",
             "result = GMRuntime.gml_array_reduce(arr, add, null, self, other)",
         )
 
     def test_transpiles_newline_separated_statements(self):
-        self.assertEqual(
-            transpile_gml_code("superSpeed = 0\nfaster = false;", indent=""),
-            "superSpeed = 0\nfaster = false",
-        )
+        self._assert_code("superSpeed = 0\nfaster = false;", "superSpeed = 0\nfaster = false")
 
     def test_transpiles_divide_assignment_through_runtime(self):
-        self.assertEqual(
-            transpile_gml_code("x /= 0;", indent=""),
-            "position.x = GMRuntime.gml_div(position.x, 0)",
-        )
+        self._assert_code("x /= 0;", "position.x = GMRuntime.gml_div(position.x, 0)")
 
     def test_transpiles_nullish_assignment(self):
-        self.assertEqual(
-            transpile_gml_code("score ??= 10;", indent=""),
-            "if GMRuntime.gml_is_nullish(score):\n\tscore = 10",
-        )
-        self.assertEqual(
-            transpile_gml_code("score ??= count++;", indent=""),
+        self._assert_code("score ??= 10;", "if GMRuntime.gml_is_nullish(score):\n\tscore = 10")
+        self._assert_code(
+            "score ??= count++;",
             "if GMRuntime.gml_is_nullish(score):\n"
             "\tvar _gm2gd_mutation_value_0 = count\n"
             "\tcount = GMRuntime.gml_add(_gm2gd_mutation_value_0, 1)\n"
@@ -5294,16 +4514,10 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_transpiles_increment_decrement_statements(self):
-        self.assertEqual(
-            transpile_gml_code("count++;", indent=""),
-            "count = GMRuntime.gml_add(count, 1)",
-        )
-        self.assertEqual(
-            transpile_gml_code("--count;", indent=""),
-            "count = GMRuntime.gml_sub(count, 1)",
-        )
-        self.assertEqual(
-            transpile_gml_code("value = count++; other_value = --count;", indent=""),
+        self._assert_code("count++;", "count = GMRuntime.gml_add(count, 1)")
+        self._assert_code("--count;", "count = GMRuntime.gml_sub(count, 1)")
+        self._assert_code(
+            "value = count++; other_value = --count;",
             "var _gml_increment_value_0 = count\n"
             "count = GMRuntime.gml_add(count, 1)\n"
             "value = _gml_increment_value_0\n"
@@ -5314,38 +4528,38 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("1++;", indent="")
 
     def test_transpiles_mutation_expressions(self):
-        self.assertEqual(
-            transpile_gml_code("foo(i++);", indent=""),
+        self._assert_code(
+            "foo(i++);",
             "var _gm2gd_mutation_value_0 = i\n"
             "i = GMRuntime.gml_add(_gm2gd_mutation_value_0, 1)\n"
             'GMRuntime.gml_call_named("foo", [_gm2gd_mutation_value_0], self, other)',
         )
-        self.assertEqual(
-            transpile_gml_code("foo(--i);", indent=""),
+        self._assert_code(
+            "foo(--i);",
             "var _gm2gd_mutation_value_0 = GMRuntime.gml_sub(i, 1)\n"
             "i = _gm2gd_mutation_value_0\n"
             'GMRuntime.gml_call_named("foo", [_gm2gd_mutation_value_0], self, other)',
         )
-        self.assertEqual(
-            transpile_gml_code("foo(items[i]++);", indent=""),
+        self._assert_code(
+            "foo(items[i]++);",
             "var _gm2gd_mutation_value_0 = GMRuntime.gml_array_get(items, i)\n"
             "GMRuntime.gml_array_set(items, i, GMRuntime.gml_add(_gm2gd_mutation_value_0, 1))\n"
             'GMRuntime.gml_call_named("foo", [_gm2gd_mutation_value_0], self, other)',
         )
-        self.assertEqual(
-            transpile_gml_code("foo(alarm[i]++);", indent=""),
+        self._assert_code(
+            "foo(alarm[i]++);",
             "var _gm2gd_mutation_value_0 = GMRuntime.gml_alarm_get(self, i)\n"
             "GMRuntime.gml_alarm_set(self, i, GMRuntime.gml_add(_gm2gd_mutation_value_0, 1))\n"
             'GMRuntime.gml_call_named("foo", [_gm2gd_mutation_value_0], self, other)',
         )
-        self.assertEqual(
-            transpile_gml_code("foo(items[i++]);", indent=""),
+        self._assert_code(
+            "foo(items[i++]);",
             "var _gm2gd_mutation_value_0 = i\n"
             "i = GMRuntime.gml_add(_gm2gd_mutation_value_0, 1)\n"
             'GMRuntime.gml_call_named("foo", [GMRuntime.gml_array_get(items, _gm2gd_mutation_value_0)], self, other)',
         )
-        self.assertEqual(
-            transpile_gml_code("foo(get_struct().a++);", indent=""),
+        self._assert_code(
+            "foo(get_struct().a++);",
             'var _gml_selector_target_0 = GMRuntime.gml_call_named("get_struct", [], self, other)\n'
             "var _gm2gd_mutation_value_1 = GMRuntime.gml_selector_get(_gml_selector_target_0, \"a\")\n"
             "GMRuntime.gml_selector_set(_gml_selector_target_0, \"a\", "
@@ -5359,11 +4573,8 @@ class TestGMLStatementTranspiler(unittest.TestCase):
                     transpile_gml_code(source, indent="")
 
     def test_transpiles_postincrement_in_simple_array_assignment_index(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "var index = 0; var values = []; values[@ index++] = next_value();",
-                indent="",
-            ),
+        self._assert_code(
+            "var index = 0; var values = []; values[@ index++] = next_value();",
             "var index = 0\n"
             "var values = []\n"
             "var _gm2gd_mutation_value_0 = index\n"
@@ -5373,31 +4584,31 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_assignment_expression_results_cover_member_and_accessor_targets(self):
-        self.assertEqual(
-            transpile_gml_code("result = mystruct.a += 1;", indent=""),
+        self._assert_code(
+            "result = mystruct.a += 1;",
             "var _gml_assignment_value_0 = GMRuntime.gml_add("
             "GMRuntime.gml_selector_get(mystruct, \"a\"), 1)\n"
             "GMRuntime.gml_selector_set(mystruct, \"a\", _gml_assignment_value_0)\n"
             "result = _gml_assignment_value_0",
         )
-        self.assertEqual(
-            transpile_gml_code("result = mystruct.a ??= fallback;", indent=""),
+        self._assert_code(
+            "result = mystruct.a ??= fallback;",
             "var _gml_assignment_value_0 = GMRuntime.gml_selector_get(mystruct, \"a\")\n"
             "if GMRuntime.gml_is_nullish(_gml_assignment_value_0):\n"
             "\t_gml_assignment_value_0 = fallback\n"
             "\tGMRuntime.gml_selector_set(mystruct, \"a\", _gml_assignment_value_0)\n"
             "result = _gml_assignment_value_0",
         )
-        self.assertEqual(
-            transpile_gml_code("result = items[next_index()] += value;", indent=""),
+        self._assert_code(
+            "result = items[next_index()] += value;",
             'var _gml_array_index_0 = GMRuntime.gml_call_named("next_index", [], self, other)\n'
             "var _gml_assignment_value_1 = GMRuntime.gml_add("
             "GMRuntime.gml_array_get(items, _gml_array_index_0), value)\n"
             "GMRuntime.gml_array_set(items, _gml_array_index_0, _gml_assignment_value_1)\n"
             "result = _gml_assignment_value_1",
         )
-        self.assertEqual(
-            transpile_gml_code("result = list[| index] ??= fallback;", indent=""),
+        self._assert_code(
+            "result = list[| index] ??= fallback;",
             "var _gml_assignment_value_0 = GMRuntime.gml_ds_list_find_value(list, index)\n"
             "if GMRuntime.gml_is_nullish(_gml_assignment_value_0):\n"
             "\t_gml_assignment_value_0 = fallback\n"
@@ -5406,29 +4617,20 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_transpiles_expression_statements(self):
-        self.assertEqual(
-            transpile_gml_code("show_debug_message(score ?? 0);", indent=""),
+        self._assert_code(
+            "show_debug_message(score ?? 0);",
             "GMRuntime.gml_show_debug_message("
             "score if not GMRuntime.gml_is_nullish(score) else 0, [])",
         )
 
     def test_show_debug_message_supports_lts_variadic_format_arguments(self):
-        self.assertEqual(
-            transpile_gml_code('show_debug_message("Ready");', indent=""),
-            'GMRuntime.gml_show_debug_message("Ready", [])',
-        )
-        self.assertEqual(
-            transpile_gml_code(
-                'show_debug_message("Adding: {0}", _message);',
-                indent="",
-            ),
+        self._assert_code('show_debug_message("Ready");', 'GMRuntime.gml_show_debug_message("Ready", [])')
+        self._assert_code(
+            'show_debug_message("Adding: {0}", _message);',
             'GMRuntime.gml_show_debug_message("Adding: {0}", [_message])',
         )
-        self.assertEqual(
-            transpile_gml_code(
-                'show_debug_message("{0}/{1}", label, value);',
-                indent="",
-            ),
+        self._assert_code(
+            'show_debug_message("{0}/{1}", label, value);',
             'GMRuntime.gml_show_debug_message("{0}/{1}", [label, value])',
         )
         with self.assertRaisesRegex(
@@ -5438,85 +4640,73 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("show_debug_message();", indent="")
 
     def test_local_vars_shadow_instance_position_builtins(self):
-        self.assertEqual(
-            transpile_gml_code("var x = 1, y = x + 2; x += y;", indent=""),
+        self._assert_code(
+            "var x = 1, y = x + 2; x += y;",
             "var x = 1\nvar y = GMRuntime.gml_add(x, 2)\nx = GMRuntime.gml_add(x, y)",
         )
-        self.assertEqual(
-            transpile_gml_code("var x = 1; self.x += x;", indent=""),
+        self._assert_code(
+            "var x = 1; self.x += x;",
             "var x = 1\n"
             'GMRuntime.gml_selector_update(self, "x", func(_gml_selector_value_0): '
             "return GMRuntime.gml_add(_gml_selector_value_0, x))",
         )
 
     def test_transpiles_if_blocks(self):
-        self.assertEqual(
-            transpile_gml_code("if score > 0 { score -= 1; } else { score = 0; }", indent=""),
+        self._assert_code(
+            "if score > 0 { score -= 1; } else { score = 0; }",
             "if GMRuntime.gml_gt(score, 0):\n\tscore = GMRuntime.gml_sub(score, 1)\nelse:\n\tscore = 0",
         )
 
     def test_parenthesized_condition_can_continue_after_its_first_group(self):
-        self.assertEqual(
-            transpile_gml_code(
-                'if ((token == "]") || (token == "}")) && (previous == ",") '
-                "{ trailing = true; }",
-                indent="",
-            ),
+        self._assert_code(
+            'if ((token == "]") || (token == "}")) && (previous == ",") '
+            "{ trailing = true; }",
             'if ((GMRuntime.gml_eq(token, "]")) or (GMRuntime.gml_eq(token, "}"))) '
             'and (GMRuntime.gml_eq(previous, ",")):\n'
             "\ttrailing = true",
         )
 
     def test_transpiles_if_blocks_with_single_equals_conditions(self):
-        self.assertEqual(
-            transpile_gml_code("if faster = true { superSpeed = 20 }", indent=""),
+        self._assert_code(
+            "if faster = true { superSpeed = 20 }",
             "if GMRuntime.gml_eq(faster, true):\n\tsuperSpeed = 20",
         )
 
     def test_transpiles_if_conditions_with_gml_numeric_truthiness(self):
-        self.assertEqual(
-            transpile_gml_code("if score { score = 1; }", indent=""),
-            "if GMRuntime.gml_bool(score):\n\tscore = 1",
-        )
-        self.assertEqual(
-            transpile_gml_code("if 0.5 { score = 1; }", indent=""),
-            "if GMRuntime.gml_bool(0.5):\n\tscore = 1",
-        )
-        self.assertEqual(
-            transpile_gml_code("if score div 2 { score = 1; }", indent=""),
+        self._assert_code("if score { score = 1; }", "if GMRuntime.gml_bool(score):\n\tscore = 1")
+        self._assert_code("if 0.5 { score = 1; }", "if GMRuntime.gml_bool(0.5):\n\tscore = 1")
+        self._assert_code(
+            "if score div 2 { score = 1; }",
             "if GMRuntime.gml_bool(GMRuntime.gml_int_div(score, 2)):\n\tscore = 1",
         )
-        self.assertEqual(
-            transpile_gml_code('if is_handle(handle_parse("ref ds_list 1")) { score = 1; }', indent=""),
+        self._assert_code(
+            'if is_handle(handle_parse("ref ds_list 1")) { score = 1; }',
             'if GMRuntime.is_handle(GMRuntime.gml_handle_parse("ref ds_list 1")):\n\tscore = 1',
         )
 
     def test_transpiles_shift_keyboard_check(self):
-        self.assertEqual(
-            transpile_gml_code("if keyboard_check(vk_shift) { faster = true }", indent=""),
+        self._assert_code(
+            "if keyboard_check(vk_shift) { faster = true }",
             "if GMRuntime.gml_keyboard_check(16):\n\tfaster = true",
         )
 
     def test_input_bridge_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "pressed = keyboard_check_pressed(vk_space);"
-                "released = keyboard_check_released(vk_escape);"
-                "keyboard_key_press(vk_left); keyboard_key_release(vk_left);"
-                "keyboard_clear(vk_anykey);"
-                "mouse_down = mouse_check_button(mb_left);"
-                "mouse_pressed = mouse_check_button_pressed(mb_right);"
-                "mouse_released = mouse_check_button_released(mb_middle);"
-                "mx = mouse_x; my = mouse_y; gx = device_mouse_x_to_gui(0); gy = device_mouse_y_to_gui(0);"
-                "pad = gamepad_is_connected(0);"
-                "pad_down = gamepad_button_check(0, gp_face1);"
-                "pad_pressed = gamepad_button_check_pressed(0, gp_face2);"
-                "pad_released = gamepad_button_check_released(0, gp_face3);"
-                "axis = gamepad_axis_value(0, gp_axislh);"
-                "gamepad_set_axis_deadzone(0, 0.2); deadzone = gamepad_get_axis_deadzone(0);"
-                "gamepad_set_vibration(0, 1, 0.5); gamepad_set_color(0, c_blue);",
-                indent="",
-            ),
+        self._assert_code(
+            "pressed = keyboard_check_pressed(vk_space);"
+            "released = keyboard_check_released(vk_escape);"
+            "keyboard_key_press(vk_left); keyboard_key_release(vk_left);"
+            "keyboard_clear(vk_anykey);"
+            "mouse_down = mouse_check_button(mb_left);"
+            "mouse_pressed = mouse_check_button_pressed(mb_right);"
+            "mouse_released = mouse_check_button_released(mb_middle);"
+            "mx = mouse_x; my = mouse_y; gx = device_mouse_x_to_gui(0); gy = device_mouse_y_to_gui(0);"
+            "pad = gamepad_is_connected(0);"
+            "pad_down = gamepad_button_check(0, gp_face1);"
+            "pad_pressed = gamepad_button_check_pressed(0, gp_face2);"
+            "pad_released = gamepad_button_check_released(0, gp_face3);"
+            "axis = gamepad_axis_value(0, gp_axislh);"
+            "gamepad_set_axis_deadzone(0, 0.2); deadzone = gamepad_get_axis_deadzone(0);"
+            "gamepad_set_vibration(0, 1, 0.5); gamepad_set_color(0, c_blue);",
             "pressed = GMRuntime.gml_keyboard_check_pressed(32)\n"
             "released = GMRuntime.gml_keyboard_check_released(27)\n"
             "GMRuntime.gml_keyboard_key_press(37)\n"
@@ -5611,15 +4801,12 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         # Manual: audio_set_master_gain(listenerIndex, gain),
         # audio_get_master_gain(listenerIndex) and
         # audio_emitter_gain(emitter, gain, [time]).
-        self.assertEqual(
-            transpile_gml_code(
-                "audio_set_master_gain(0, 0.5);"
-                "g = audio_get_master_gain(0);"
-                "audio_emitter_gain(e, 0.5);"
-                "audio_emitter_gain(e, 0, 1000);"
-                "audio_master_gain(0.25);",
-                indent="",
-            ),
+        self._assert_code(
+            "audio_set_master_gain(0, 0.5);"
+            "g = audio_get_master_gain(0);"
+            "audio_emitter_gain(e, 0.5);"
+            "audio_emitter_gain(e, 0, 1000);"
+            "audio_master_gain(0.25);",
             "GMRuntime.gml_audio_set_master_gain(0, 0.5)\n"
             "g = GMRuntime.gml_audio_get_master_gain(0)\n"
             "GMRuntime.gml_audio_emitter_gain(e, 0.5)\n"
@@ -5632,18 +4819,15 @@ class TestGMLStatementTranspiler(unittest.TestCase):
                     transpile_gml_code(source, indent="")
 
     def test_audio_group_helpers_lower_to_runtime_and_group_constants(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "loaded = audio_group_is_loaded(audiogroup_music);"
-                "audio_group_load(audiogroup_music);"
-                "progress = audio_group_load_progress(audiogroup_music);"
-                "name = audio_group_name(audiogroup_music);"
-                "audio_group_set_gain(audiogroup_music, 0.5, 0);"
-                "gain = audio_group_get_gain(audiogroup_music);"
-                "audio_group_stop_all(audiogroup_music);"
-                "audio_group_unload(audiogroup_music);",
-                indent="",
-            ),
+        self._assert_code(
+            "loaded = audio_group_is_loaded(audiogroup_music);"
+            "audio_group_load(audiogroup_music);"
+            "progress = audio_group_load_progress(audiogroup_music);"
+            "name = audio_group_name(audiogroup_music);"
+            "audio_group_set_gain(audiogroup_music, 0.5, 0);"
+            "gain = audio_group_get_gain(audiogroup_music);"
+            "audio_group_stop_all(audiogroup_music);"
+            "audio_group_unload(audiogroup_music);",
             'loaded = GMRuntime.gml_audio_group_is_loaded("audiogroup_music")\n'
             'GMRuntime.gml_audio_group_load("audiogroup_music")\n'
             'progress = GMRuntime.gml_audio_group_load_progress("audiogroup_music")\n'
@@ -5691,13 +4875,10 @@ class TestGMLStatementTranspiler(unittest.TestCase):
     def test_room_speed_reads_and_writes_go_through_the_game_speed(self):
         # room_speed is the game speed (yyBuiltIn.js get_room_speed and
         # set_room_speed), so every write reaches the runtime's setter.
-        self.assertEqual(
-            transpile_gml_code(
-                "room_speed += 5; room_speed++; room_speed ??= 30;"
-                "steps = room_speed * 10;"
-                "speed_fps = game_get_speed(gamespeed_fps); mpf = game_get_speed(gamespeed_microseconds);",
-                indent="",
-            ),
+        self._assert_code(
+            "room_speed += 5; room_speed++; room_speed ??= 30;"
+            "steps = room_speed * 10;"
+            "speed_fps = game_get_speed(gamespeed_fps); mpf = game_get_speed(gamespeed_microseconds);",
             'GMRuntime.gml_builtin_global_set("room_speed", '
             'GMRuntime.gml_add(GMRuntime.gml_builtin_global("room_speed"), 5))\n'
             'GMRuntime.gml_builtin_global_set("room_speed", '
@@ -5708,49 +4889,43 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             "speed_fps = GMRuntime.gml_game_get_speed(0)\n"
             "mpf = GMRuntime.gml_game_get_speed(1)",
         )
-        self.assertEqual(
-            transpile_gml_code("x = room_speed--;", indent=""),
+        self._assert_code(
+            "x = room_speed--;",
             'var _gml_increment_value_0 = GMRuntime.gml_builtin_global("room_speed")\n'
             'GMRuntime.gml_builtin_global_set("room_speed", '
             'GMRuntime.gml_sub(GMRuntime.gml_builtin_global("room_speed"), 1))\n'
             "position.x = _gml_increment_value_0",
         )
-        self.assertEqual(
-            transpile_gml_code("var room_speed = 3; room_speed = 9;", indent=""),
-            "var room_speed = 3\nroom_speed = 9",
-        )
+        self._assert_code("var room_speed = 3; room_speed = 9;", "var room_speed = 3\nroom_speed = 9")
 
     def test_layer_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                'layer_id = layer_get_id("Instances");'
-                "ok = layer_exists(layer_id);"
-                "name = layer_get_name(layer_id);"
-                "layers = layer_get_all();"
-                "depth = layer_get_depth(layer_id);"
-                "lx = layer_get_x(layer_id);"
-                "ly = layer_get_y(layer_id);"
-                "hs = layer_get_hspeed(layer_id);"
-                "vs = layer_get_vspeed(layer_id);"
-                "layer_depth(layer_id, 50);"
-                "layer_x(layer_id, 8);"
-                "layer_y(layer_id, 16);"
-                "layer_hspeed(layer_id, 2);"
-                "layer_vspeed(layer_id, -1);"
-                "front = layer_get_id_at_depth(50);"
-                'fx = layer_create(25, "Effects");'
-                "layer_add_instance(fx, id);"
-                "elements = layer_get_all_elements(layer_id);"
-                "layer_element_move(elements[0], fx);"
-                "kind = layer_get_element_type(elements[0]);"
-                "layer_set_visible(fx, false);"
-                "visible = layer_get_visible(fx);"
-                "bg = layer_background_get_id(layer_id);"
-                "layer_background_alpha(bg, 0.25);"
-                "layer_background_blend(bg, 255);"
-                "layer_destroy(fx);",
-                indent="",
-            ),
+        self._assert_code(
+            'layer_id = layer_get_id("Instances");'
+            "ok = layer_exists(layer_id);"
+            "name = layer_get_name(layer_id);"
+            "layers = layer_get_all();"
+            "depth = layer_get_depth(layer_id);"
+            "lx = layer_get_x(layer_id);"
+            "ly = layer_get_y(layer_id);"
+            "hs = layer_get_hspeed(layer_id);"
+            "vs = layer_get_vspeed(layer_id);"
+            "layer_depth(layer_id, 50);"
+            "layer_x(layer_id, 8);"
+            "layer_y(layer_id, 16);"
+            "layer_hspeed(layer_id, 2);"
+            "layer_vspeed(layer_id, -1);"
+            "front = layer_get_id_at_depth(50);"
+            'fx = layer_create(25, "Effects");'
+            "layer_add_instance(fx, id);"
+            "elements = layer_get_all_elements(layer_id);"
+            "layer_element_move(elements[0], fx);"
+            "kind = layer_get_element_type(elements[0]);"
+            "layer_set_visible(fx, false);"
+            "visible = layer_get_visible(fx);"
+            "bg = layer_background_get_id(layer_id);"
+            "layer_background_alpha(bg, 0.25);"
+            "layer_background_blend(bg, 255);"
+            "layer_destroy(fx);",
             'layer_id = GMRuntime.gml_layer_get_id("Instances")\n'
             "ok = GMRuntime.gml_layer_exists(layer_id)\n"
             "name = GMRuntime.gml_layer_get_name(layer_id)\n"
@@ -5850,24 +5025,21 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_ds_list_collection_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "list = ds_list_create();"
-                "ds_list_add(list, 1, 2, 3);"
-                "ds_list_set(list, 0, 10);"
-                "val = ds_list_find_value(list, 0);"
-                "idx = ds_list_find_index(list, 10);"
-                "ds_list_insert(list, 0, -1);"
-                "ds_list_replace(list, 1, 99);"
-                "ds_list_delete(list, 2);"
-                "size = ds_list_size(list);"
-                "empty = ds_list_empty(list);"
-                "ds_list_shuffle(list);"
-                "ds_list_sort(list, true);"
-                "ds_list_clear(list);"
-                "ds_list_destroy(list);",
-                indent="",
-            ),
+        self._assert_code(
+            "list = ds_list_create();"
+            "ds_list_add(list, 1, 2, 3);"
+            "ds_list_set(list, 0, 10);"
+            "val = ds_list_find_value(list, 0);"
+            "idx = ds_list_find_index(list, 10);"
+            "ds_list_insert(list, 0, -1);"
+            "ds_list_replace(list, 1, 99);"
+            "ds_list_delete(list, 2);"
+            "size = ds_list_size(list);"
+            "empty = ds_list_empty(list);"
+            "ds_list_shuffle(list);"
+            "ds_list_sort(list, true);"
+            "ds_list_clear(list);"
+            "ds_list_destroy(list);",
             "list = GMRuntime.gml_ds_list_create()\n"
             "GMRuntime.gml_ds_list_add(list, [1, 2, 3])\n"
             "GMRuntime.gml_ds_list_set(list, 0, 10)\n"
@@ -5885,18 +5057,15 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_ds_stack_collection_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "stack = ds_stack_create();"
-                "ds_stack_push(stack, 1, 2, 3);"
-                "top = ds_stack_top(stack);"
-                "pop = ds_stack_pop(stack);"
-                "size = ds_stack_size(stack);"
-                "empty = ds_stack_empty(stack);"
-                "ds_stack_clear(stack);"
-                "ds_stack_destroy(stack);",
-                indent="",
-            ),
+        self._assert_code(
+            "stack = ds_stack_create();"
+            "ds_stack_push(stack, 1, 2, 3);"
+            "top = ds_stack_top(stack);"
+            "pop = ds_stack_pop(stack);"
+            "size = ds_stack_size(stack);"
+            "empty = ds_stack_empty(stack);"
+            "ds_stack_clear(stack);"
+            "ds_stack_destroy(stack);",
             "stack = GMRuntime.gml_ds_stack_create()\n"
             "GMRuntime.gml_ds_stack_push(stack, [1, 2, 3])\n"
             "top = GMRuntime.gml_ds_stack_top(stack)\n"
@@ -5908,19 +5077,16 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_ds_queue_collection_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                'queue = ds_queue_create();'
-                "ds_queue_enqueue(queue, 'a', 'b', 'c');"
-                "head = ds_queue_head(queue);"
-                "tail = ds_queue_tail(queue);"
-                "deq = ds_queue_dequeue(queue);"
-                "size = ds_queue_size(queue);"
-                "empty = ds_queue_empty(queue);"
-                "ds_queue_clear(queue);"
-                "ds_queue_destroy(queue);",
-                indent="",
-            ),
+        self._assert_code(
+            'queue = ds_queue_create();'
+            "ds_queue_enqueue(queue, 'a', 'b', 'c');"
+            "head = ds_queue_head(queue);"
+            "tail = ds_queue_tail(queue);"
+            "deq = ds_queue_dequeue(queue);"
+            "size = ds_queue_size(queue);"
+            "empty = ds_queue_empty(queue);"
+            "ds_queue_clear(queue);"
+            "ds_queue_destroy(queue);",
             "queue = GMRuntime.gml_ds_queue_create()\n"
             "GMRuntime.gml_ds_queue_enqueue(queue, ['a', 'b', 'c'])\n"
             "head = GMRuntime.gml_ds_queue_head(queue)\n"
@@ -5933,24 +5099,21 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_ds_priority_collection_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "prio = ds_priority_create();"
-                "ds_priority_add(prio, 'apple', 5);"
-                "ds_priority_add(prio, 'banana', 1);"
-                "ds_priority_change_priority(prio, 'apple', 3);"
-                "max_val = ds_priority_find_max(prio);"
-                "min_val = ds_priority_find_min(prio);"
-                "p = ds_priority_find_priority(prio, 'apple');"
-                "pop_max = ds_priority_delete_max(prio);"
-                "pop_min = ds_priority_delete_min(prio);"
-                "ds_priority_delete_value(prio, 'apple');"
-                "size = ds_priority_size(prio);"
-                "empty = ds_priority_empty(prio);"
-                "ds_priority_clear(prio);"
-                "ds_priority_destroy(prio);",
-                indent="",
-            ),
+        self._assert_code(
+            "prio = ds_priority_create();"
+            "ds_priority_add(prio, 'apple', 5);"
+            "ds_priority_add(prio, 'banana', 1);"
+            "ds_priority_change_priority(prio, 'apple', 3);"
+            "max_val = ds_priority_find_max(prio);"
+            "min_val = ds_priority_find_min(prio);"
+            "p = ds_priority_find_priority(prio, 'apple');"
+            "pop_max = ds_priority_delete_max(prio);"
+            "pop_min = ds_priority_delete_min(prio);"
+            "ds_priority_delete_value(prio, 'apple');"
+            "size = ds_priority_size(prio);"
+            "empty = ds_priority_empty(prio);"
+            "ds_priority_clear(prio);"
+            "ds_priority_destroy(prio);",
             "prio = GMRuntime.gml_ds_priority_create()\n"
             "GMRuntime.gml_ds_priority_add(prio, 'apple', 5)\n"
             "GMRuntime.gml_ds_priority_add(prio, 'banana', 1)\n"
@@ -5968,17 +5131,14 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_math_number_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "a = clamp(abs(-5), 0, 3);"
-                "b = lerp(10, 20, 0.25);"
-                "c = point_direction(0, 0, 0, -10);"
-                "d = lengthdir_y(8, 90);"
-                "e = angle_difference(10, 350);"
-                "f = dot_product(1, 2, 3, 4);"
-                "g = dcos(180);",
-                indent="",
-            ),
+        self._assert_code(
+            "a = clamp(abs(-5), 0, 3);"
+            "b = lerp(10, 20, 0.25);"
+            "c = point_direction(0, 0, 0, -10);"
+            "d = lengthdir_y(8, 90);"
+            "e = angle_difference(10, 350);"
+            "f = dot_product(1, 2, 3, 4);"
+            "g = dcos(180);",
             "a = GMRuntime.gml_clamp(GMRuntime.gml_abs(-5), 0, 3)\n"
             "b = GMRuntime.gml_lerp(10, 20, 0.25)\n"
             "c = GMRuntime.gml_point_direction(0, 0, 0, -10)\n"
@@ -5989,15 +5149,12 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_random_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "random_set_seed(123);"
-                "a = random(10);"
-                "b = irandom_range(2, 5);"
-                "c = choose('a', 'b', 'c');"
-                "d = random_get_seed();",
-                indent="",
-            ),
+        self._assert_code(
+            "random_set_seed(123);"
+            "a = random(10);"
+            "b = irandom_range(2, 5);"
+            "c = choose('a', 'b', 'c');"
+            "d = random_get_seed();",
             "GMRuntime.gml_random_set_seed(123)\n"
             "a = GMRuntime.gml_random(10)\n"
             "b = GMRuntime.gml_irandom_range(2, 5)\n"
@@ -6006,20 +5163,17 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_file_ini_json_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "if file_exists('save.txt') { file_delete('save.txt'); }"
-                "f = file_text_open_write('save.txt');"
-                "file_text_write_string(f, 'ok');"
-                "file_text_close(f);"
-                "ini_open('settings.ini');"
-                "ini_write_real('audio', 'volume', 0.5);"
-                "volume = ini_read_real('audio', 'volume', 1);"
-                "ini_close();"
-                "payload = json_encode({volume: volume});"
-                "decoded = json_decode(payload);",
-                indent="",
-            ),
+        self._assert_code(
+            "if file_exists('save.txt') { file_delete('save.txt'); }"
+            "f = file_text_open_write('save.txt');"
+            "file_text_write_string(f, 'ok');"
+            "file_text_close(f);"
+            "ini_open('settings.ini');"
+            "ini_write_real('audio', 'volume', 0.5);"
+            "volume = ini_read_real('audio', 'volume', 1);"
+            "ini_close();"
+            "payload = json_encode({volume: volume});"
+            "decoded = json_decode(payload);",
             "if GMRuntime.gml_file_exists('save.txt'):\n"
             "\tGMRuntime.gml_file_delete('save.txt')\n"
             "f = GMRuntime.gml_file_text_open_write('save.txt')\n"
@@ -6034,18 +5188,9 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_file_path_builtins_lower_to_runtime_globals(self):
-        self.assertEqual(
-            transpile_gml_expression("working_directory"),
-            'GMRuntime.gml_builtin_global("working_directory")',
-        )
-        self.assertEqual(
-            transpile_gml_expression("program_directory"),
-            'GMRuntime.gml_builtin_global("program_directory")',
-        )
-        self.assertEqual(
-            transpile_gml_expression("temp_directory"),
-            'GMRuntime.gml_builtin_global("temp_directory")',
-        )
+        self._assert_expression("working_directory", 'GMRuntime.gml_builtin_global("working_directory")')
+        self._assert_expression("program_directory", 'GMRuntime.gml_builtin_global("program_directory")')
+        self._assert_expression("temp_directory", 'GMRuntime.gml_builtin_global("temp_directory")')
 
     def test_file_helper_arity_errors_are_deterministic(self):
         with self.assertRaisesRegex(GMLTranspileError, "file_text_write_string.*expects 2.*got 1"):
@@ -6054,19 +5199,16 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("ini_read_string('section', 'key');", indent="")
 
     def test_buffer_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "buf = buffer_create(16, buffer_grow, 4);"
-                "buffer_write(buf, buffer_u8, 7);"
-                "buffer_write(buf, buffer_s16, -2);"
-                "buffer_seek(buf, buffer_seek_start, 0);"
-                "a = buffer_read(buf, buffer_u8);"
-                "b = buffer_peek(buf, 4, buffer_s16);"
-                "buffer_poke(buf, 8, buffer_string, 'ok');"
-                "hash = buffer_md5(buf, 0, buffer_get_used_size(buf));"
-                "buffer_delete(buf);",
-                indent="",
-            ),
+        self._assert_code(
+            "buf = buffer_create(16, buffer_grow, 4);"
+            "buffer_write(buf, buffer_u8, 7);"
+            "buffer_write(buf, buffer_s16, -2);"
+            "buffer_seek(buf, buffer_seek_start, 0);"
+            "a = buffer_read(buf, buffer_u8);"
+            "b = buffer_peek(buf, 4, buffer_s16);"
+            "buffer_poke(buf, 8, buffer_string, 'ok');"
+            "hash = buffer_md5(buf, 0, buffer_get_used_size(buf));"
+            "buffer_delete(buf);",
             "buf = GMRuntime.gml_buffer_create(16, 1, 4)\n"
             "GMRuntime.gml_buffer_write(buf, 1, 7)\n"
             "GMRuntime.gml_buffer_write(buf, 4, -2)\n"
@@ -6085,13 +5227,10 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("buffer_poke(buf, 0, buffer_u8);", indent="")
 
     def test_async_http_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "a = http_get('https://example.test/data');"
-                "b = http_post_string('https://example.test/post', 'x=1');"
-                "c = http_request('https://example.test/api', 'PUT', ['X-Test: 1'], 'body');",
-                indent="",
-            ),
+        self._assert_code(
+            "a = http_get('https://example.test/data');"
+            "b = http_post_string('https://example.test/post', 'x=1');"
+            "c = http_request('https://example.test/api', 'PUT', ['X-Test: 1'], 'body');",
             "a = GMRuntime.gml_http_get('https://example.test/data')\n"
             "b = GMRuntime.gml_http_post_string('https://example.test/post', 'x=1')\n"
             "c = GMRuntime.gml_http_request('https://example.test/api', 'PUT', ['X-Test: 1'], 'body')",
@@ -6102,16 +5241,13 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("http_request('url', 'GET', []);", indent="")
 
     def test_networking_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "server = network_create_server(network_socket_tcp, 6502, 4);"
-                "sock = network_create_socket(network_socket_tcp);"
-                "network_connect(sock, '127.0.0.1', 6502);"
-                "sent = network_send_raw(sock, buf, buffer_get_used_size(buf));"
-                "packet = network_send_packet(sock, buf, 4);"
-                "network_destroy(sock);",
-                indent="",
-            ),
+        self._assert_code(
+            "server = network_create_server(network_socket_tcp, 6502, 4);"
+            "sock = network_create_socket(network_socket_tcp);"
+            "network_connect(sock, '127.0.0.1', 6502);"
+            "sent = network_send_raw(sock, buf, buffer_get_used_size(buf));"
+            "packet = network_send_packet(sock, buf, 4);"
+            "network_destroy(sock);",
             "server = GMRuntime.gml_network_create_server(0, 6502, 4)\n"
             "sock = GMRuntime.gml_network_create_socket(0)\n"
             "GMRuntime.gml_network_connect(sock, '127.0.0.1', 6502)\n"
@@ -6193,16 +5329,13 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_gpu_state_aliases_and_colour_write_array_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "gpu_set_tex_filter(true);"
-                "old = gpu_get_tex_filter();"
-                "gpu_set_tex_repeat(false);"
-                "mask = gpu_get_colourwriteenable();"
-                "gpu_set_colourwriteenable(true, true, true, false);"
-                "gpu_set_colourwriteenable(mask);",
-                indent="",
-            ),
+        self._assert_code(
+            "gpu_set_tex_filter(true);"
+            "old = gpu_get_tex_filter();"
+            "gpu_set_tex_repeat(false);"
+            "mask = gpu_get_colourwriteenable();"
+            "gpu_set_colourwriteenable(true, true, true, false);"
+            "gpu_set_colourwriteenable(mask);",
             "GMRuntime.gml_gpu_set_texfilter(true)\n"
             "old = GMRuntime.gml_gpu_get_texfilter()\n"
             "GMRuntime.gml_gpu_set_texrepeat(false)\n"
@@ -6218,24 +5351,21 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("texturegroup_set_mode(true, false, spr_player, 0);", indent="", asset_names={"spr_player"})
 
     def test_video_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "video_open('intro.ogv');"
-                "video_set_volume(0.5);"
-                "video_enable_loop(true);"
-                "video_pause();"
-                "video_resume();"
-                "video_seek_to(1.25);"
-                "frame = video_draw();"
-                "looping = video_is_looping();"
-                "volume = video_get_volume();"
-                "duration = video_get_duration();"
-                "position = video_get_position();"
-                "status = video_get_status();"
-                "format = video_get_format();"
-                "video_close();",
-                indent="",
-            ),
+        self._assert_code(
+            "video_open('intro.ogv');"
+            "video_set_volume(0.5);"
+            "video_enable_loop(true);"
+            "video_pause();"
+            "video_resume();"
+            "video_seek_to(1.25);"
+            "frame = video_draw();"
+            "looping = video_is_looping();"
+            "volume = video_get_volume();"
+            "duration = video_get_duration();"
+            "position = video_get_position();"
+            "status = video_get_status();"
+            "format = video_get_format();"
+            "video_close();",
             "GMRuntime.gml_video_open('intro.ogv')\n"
             "GMRuntime.gml_video_set_volume(0.5)\n"
             "GMRuntime.gml_video_enable_loop(true)\n"
@@ -6281,38 +5411,35 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("shader_set_uniform_matrix();", indent="")
 
     def test_particle_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "ps = part_system_create_layer('Effects', true);"
-                "part_system_depth(ps, -1000);"
-                "part_system_position(ps, 20, 30);"
-                "layer_id = part_system_get_layer(ps);"
-                "part_system_layer(ps, 'OtherEffects');"
-                "ok = part_system_exists(ps);"
-                "pt = part_type_create();"
-                "part_type_shape(pt, pt_shape_flare);"
-                "part_type_size(pt, 1, 2, 0.1, 0);"
-                "part_type_scale(pt, 2, 1);"
-                "part_type_life(pt, 30, 60);"
-                "part_type_speed(pt, 0.5, 2, 0, 0);"
-                "part_type_direction(pt, 0, 359, 0, 10);"
-                "part_type_gravity(pt, 0.25, 270);"
-                "part_type_orientation(pt, 0, 90, 0, 0, true);"
-                "part_type_colour3(pt, c_red, c_white, c_yellow);"
-                "part_type_alpha3(pt, 1, 0.5, 0);"
-                "part_type_blend(pt, true);"
-                "pe = part_emitter_create(ps);"
-                "part_emitter_region(ps, pe, -10, 10, -5, 5, ps_shape_ellipse, ps_distr_linear);"
-                "part_emitter_relative(ps, pe, false);"
-                "part_particles_create(ps, x, y, pt, 3);"
-                "part_emitter_burst(ps, pe, pt, 4);"
-                "part_emitter_stream(ps, pe, pt, 1);"
-                "count = part_particles_count(ps);"
-                "part_emitter_destroy(ps, pe);"
-                "part_type_destroy(pt);"
-                "part_system_destroy(ps);",
-                indent="",
-            ),
+        self._assert_code(
+            "ps = part_system_create_layer('Effects', true);"
+            "part_system_depth(ps, -1000);"
+            "part_system_position(ps, 20, 30);"
+            "layer_id = part_system_get_layer(ps);"
+            "part_system_layer(ps, 'OtherEffects');"
+            "ok = part_system_exists(ps);"
+            "pt = part_type_create();"
+            "part_type_shape(pt, pt_shape_flare);"
+            "part_type_size(pt, 1, 2, 0.1, 0);"
+            "part_type_scale(pt, 2, 1);"
+            "part_type_life(pt, 30, 60);"
+            "part_type_speed(pt, 0.5, 2, 0, 0);"
+            "part_type_direction(pt, 0, 359, 0, 10);"
+            "part_type_gravity(pt, 0.25, 270);"
+            "part_type_orientation(pt, 0, 90, 0, 0, true);"
+            "part_type_colour3(pt, c_red, c_white, c_yellow);"
+            "part_type_alpha3(pt, 1, 0.5, 0);"
+            "part_type_blend(pt, true);"
+            "pe = part_emitter_create(ps);"
+            "part_emitter_region(ps, pe, -10, 10, -5, 5, ps_shape_ellipse, ps_distr_linear);"
+            "part_emitter_relative(ps, pe, false);"
+            "part_particles_create(ps, x, y, pt, 3);"
+            "part_emitter_burst(ps, pe, pt, 4);"
+            "part_emitter_stream(ps, pe, pt, 1);"
+            "count = part_particles_count(ps);"
+            "part_emitter_destroy(ps, pe);"
+            "part_type_destroy(pt);"
+            "part_system_destroy(ps);",
             "ps = GMRuntime.gml_part_system_create_layer('Effects', true)\n"
             "GMRuntime.gml_part_system_depth(ps, -1000)\n"
             "GMRuntime.gml_part_system_position(ps, 20, 30)\n"
@@ -6348,26 +5475,23 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("part_emitter_destroy(pe);", indent="")
 
     def test_physics_helpers_lower_to_runtime(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "physics_world_create(0.1);"
-                "physics_world_gravity(0, 9.8);"
-                "fix = physics_fixture_create();"
-                "physics_fixture_set_box_shape(fix, 8, 4);"
-                "physics_fixture_set_linear_damping(fix, 0.3);"
-                "physics_fixture_set_angular_damping(fix, 0.4);"
-                "physics_fixture_bind(fix, id);"
-                "physics_apply_force(0, 0, 2, 0);"
-                "physics_apply_impulse(0, 0, 10, 0);"
-                "joint = physics_joint_distance_create(id, other, x, y, x + 10, y, false);"
-                "rev = physics_joint_revolute_create(id, other, x, y, -90, 90, true, 10, 2, false, false);"
-                "len = physics_joint_get_value(joint, phy_joint_length);"
-                "physics_joint_set_value(joint, phy_joint_length, 32);"
-                "physics_joint_enable_motor(rev, true);"
-                "physics_mass_properties(2, 0, 0, 1);"
-                "physics_joint_delete(joint);",
-                indent="",
-            ),
+        self._assert_code(
+            "physics_world_create(0.1);"
+            "physics_world_gravity(0, 9.8);"
+            "fix = physics_fixture_create();"
+            "physics_fixture_set_box_shape(fix, 8, 4);"
+            "physics_fixture_set_linear_damping(fix, 0.3);"
+            "physics_fixture_set_angular_damping(fix, 0.4);"
+            "physics_fixture_bind(fix, id);"
+            "physics_apply_force(0, 0, 2, 0);"
+            "physics_apply_impulse(0, 0, 10, 0);"
+            "joint = physics_joint_distance_create(id, other, x, y, x + 10, y, false);"
+            "rev = physics_joint_revolute_create(id, other, x, y, -90, 90, true, 10, 2, false, false);"
+            "len = physics_joint_get_value(joint, phy_joint_length);"
+            "physics_joint_set_value(joint, phy_joint_length, 32);"
+            "physics_joint_enable_motor(rev, true);"
+            "physics_mass_properties(2, 0, 0, 1);"
+            "physics_joint_delete(joint);",
             "GMRuntime.gml_physics_world_create(0.1)\n"
             "GMRuntime.gml_physics_world_gravity(0, 9.8)\n"
             "fix = GMRuntime.gml_physics_fixture_create()\n"
@@ -6411,19 +5535,16 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_flex_panel_helpers_lower_to_runtime_and_enum_structs(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "root = flexpanel_create_node();"
-                "child = flexpanel_create_node({name: 'slot'});"
-                "flexpanel_node_style_set_width(root, 100, flexpanel_unit.percent);"
-                "flexpanel_node_style_set_height(root, 80, flexpanel_unit.point);"
-                "flexpanel_node_style_set_flex_direction(root, flexpanel_flex_direction.row);"
-                "flexpanel_node_style_set_gap(root, flexpanel_gutter.all_gutters, 4);"
-                "flexpanel_node_insert_child(root, child, 0);"
-                "flexpanel_calculate_layout(root, 320, 180, flexpanel_direction.LTR);"
-                "pos = flexpanel_node_layout_get_position(child, false);",
-                indent="",
-            ),
+        self._assert_code(
+            "root = flexpanel_create_node();"
+            "child = flexpanel_create_node({name: 'slot'});"
+            "flexpanel_node_style_set_width(root, 100, flexpanel_unit.percent);"
+            "flexpanel_node_style_set_height(root, 80, flexpanel_unit.point);"
+            "flexpanel_node_style_set_flex_direction(root, flexpanel_flex_direction.row);"
+            "flexpanel_node_style_set_gap(root, flexpanel_gutter.all_gutters, 4);"
+            "flexpanel_node_insert_child(root, child, 0);"
+            "flexpanel_calculate_layout(root, 320, 180, flexpanel_direction.LTR);"
+            "pos = flexpanel_node_layout_get_position(child, false);",
             "root = GMRuntime.gml_flexpanel_create_node()\n"
             "child = GMRuntime.gml_flexpanel_create_node(GMRuntime.gml_struct({\"name\": 'slot'}))\n"
             "GMRuntime.gml_flexpanel_node_style_set_width(root, 100, GMRuntime.gml_selector_get(GMRuntime.gml_flexpanel_unit(), \"percent\"))\n"
@@ -6446,11 +5567,11 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("flexpanel_calculate_layout(root, 320, 180);", indent="")
 
     def test_delta_time_and_get_timer_read_the_runtime_clock(self):
-        self.assertEqual(
-            transpile_gml_expression("delta_time / 1000000"),
+        self._assert_expression(
+            "delta_time / 1000000",
             'GMRuntime.gml_div(GMRuntime.gml_builtin_global("delta_time"), 1000000)',
         )
-        self.assertEqual(transpile_gml_expression("get_timer()"), "GMRuntime.gml_get_timer()")
+        self._assert_expression("get_timer()", "GMRuntime.gml_get_timer()")
         with self.assertRaisesRegex(GMLTranspileError, "delta_time"):
             transpile_gml_code("delta_time = 5;", indent="")
         with self.assertRaisesRegex(GMLTranspileError, "get_timer.*expects 0.*got 1"):
@@ -6459,30 +5580,21 @@ class TestGMLStatementTranspiler(unittest.TestCase):
     def test_time_source_constants_and_functions_use_gamemaker_values(self):
         # yyTime.js: time_source_global 0, time_source_game 1, units seconds
         # 0 and frames 1, expiry nearest 0 and after 1, states 0 to 3.
-        self.assertEqual(
-            transpile_gml_expression(
-                "time_source_create(time_source_game, 1, time_source_units_seconds, f, [], -1, time_source_expire_after)"
-            ),
+        self._assert_expression(
+            "time_source_create(time_source_game, 1, time_source_units_seconds, f, [], -1, time_source_expire_after)",
             "GMRuntime.gml_time_source_create(1, 1, 0, f, [], -1, 1)",
         )
-        self.assertEqual(
-            transpile_gml_expression(
-                "call_later(2, time_source_units_frames, f) + time_source_global + time_source_expire_nearest"
-            ),
+        self._assert_expression(
+            "call_later(2, time_source_units_frames, f) + time_source_global + time_source_expire_nearest",
             "GMRuntime.gml_add(GMRuntime.gml_add(GMRuntime.gml_call_later(2, 1, f), 0), 0)",
         )
-        self.assertEqual(
-            transpile_gml_expression(
-                "[time_source_state_initial, time_source_state_active, time_source_state_paused, time_source_state_stopped]"
-            ),
+        self._assert_expression(
+            "[time_source_state_initial, time_source_state_active, time_source_state_paused, time_source_state_stopped]",
             "[0, 1, 2, 3]",
         )
-        self.assertEqual(
-            transpile_gml_expression("time_source_destroy(ts, true)"),
-            "GMRuntime.gml_time_source_destroy(ts, true)",
-        )
-        self.assertEqual(
-            transpile_gml_expression("[time_source_exists(ts), time_source_get_children(time_source_game)]"),
+        self._assert_expression("time_source_destroy(ts, true)", "GMRuntime.gml_time_source_destroy(ts, true)")
+        self._assert_expression(
+            "[time_source_exists(ts), time_source_get_children(time_source_game)]",
             "[GMRuntime.gml_time_source_exists(ts), GMRuntime.gml_time_source_get_children(1)]",
         )
 
@@ -6526,32 +5638,23 @@ class TestGMLStatementTranspiler(unittest.TestCase):
                 self.assertEqual(transpile_gml_expression(name), str(value))
 
     def test_os_debug_gc_helpers_lower_to_runtime_and_builtins(self):
-        self.assertEqual(
-            transpile_gml_expression("os_type == os_macosx"),
-            'GMRuntime.gml_eq(GMRuntime.gml_builtin_global("os_type"), 1)',
-        )
-        self.assertEqual(
-            transpile_gml_expression("fps_real"),
-            'GMRuntime.gml_builtin_global("fps_real")',
-        )
-        self.assertEqual(
-            transpile_gml_expression("current_minute + current_second"),
+        self._assert_expression("os_type == os_macosx", 'GMRuntime.gml_eq(GMRuntime.gml_builtin_global("os_type"), 1)')
+        self._assert_expression("fps_real", 'GMRuntime.gml_builtin_global("fps_real")')
+        self._assert_expression(
+            "current_minute + current_second",
             'GMRuntime.gml_add(GMRuntime.gml_builtin_global("current_minute"), GMRuntime.gml_builtin_global("current_second"))',
         )
-        self.assertEqual(
-            transpile_gml_expression("current_year + current_month + current_day"),
+        self._assert_expression(
+            "current_year + current_month + current_day",
             'GMRuntime.gml_add(GMRuntime.gml_add(GMRuntime.gml_builtin_global("current_year"), GMRuntime.gml_builtin_global("current_month")), GMRuntime.gml_builtin_global("current_day"))',
         )
-        self.assertEqual(
-            transpile_gml_code(
-                'info = os_get_info();'
-                'show_debug_message_ext("{0}:{1}", [os_get_language(), os_type]);'
-                'clipboard_set_text("done");'
-                'has_clipboard = clipboard_has_text();'
-                'gc_collect();'
-                'alive = weak_ref_alive(weak_ref_create({a: 1}));',
-                indent="",
-            ),
+        self._assert_code(
+            'info = os_get_info();'
+            'show_debug_message_ext("{0}:{1}", [os_get_language(), os_type]);'
+            'clipboard_set_text("done");'
+            'has_clipboard = clipboard_has_text();'
+            'gc_collect();'
+            'alive = weak_ref_alive(weak_ref_create({a: 1}));',
             "info = GMRuntime.gml_os_get_info()\n"
             'GMRuntime.gml_show_debug_message_ext("{0}:{1}", [GMRuntime.gml_os_get_language(), GMRuntime.gml_builtin_global("os_type")])\n'
             'GMRuntime.gml_clipboard_set_text("done")\n'
@@ -6564,22 +5667,19 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         # The HTML5 runner does nothing for these (Function_Debug.js,
         # Function_Game.js); gml_pragma is compile-time and takes any number
         # of arguments.
-        self.assertEqual(
-            transpile_gml_code(
-                'gml_pragma("global", "init();");'
-                'gml_pragma("MarkTagAsUsed", "a", "b", "c");'
-                "show_debug_overlay(true);"
-                "show_debug_overlay(true, false, 2, 0.5, true, -1);"
-                "open = is_debug_overlay_open();"
-                "mouse = is_mouse_over_debug_overlay();"
-                "keyboard = is_keyboard_used_debug_overlay();"
-                'debug_event("DumpMemory", true);'
-                "scheduler_resolution_set(2);"
-                "resolution = scheduler_resolution_get();"
-                "os_powersave_enable(false);"
-                "os_lock_orientation(true);",
-                indent="",
-            ),
+        self._assert_code(
+            'gml_pragma("global", "init();");'
+            'gml_pragma("MarkTagAsUsed", "a", "b", "c");'
+            "show_debug_overlay(true);"
+            "show_debug_overlay(true, false, 2, 0.5, true, -1);"
+            "open = is_debug_overlay_open();"
+            "mouse = is_mouse_over_debug_overlay();"
+            "keyboard = is_keyboard_used_debug_overlay();"
+            'debug_event("DumpMemory", true);'
+            "scheduler_resolution_set(2);"
+            "resolution = scheduler_resolution_get();"
+            "os_powersave_enable(false);"
+            "os_lock_orientation(true);",
             'GMRuntime.gml_pragma(["global", "init();"])\n'
             'GMRuntime.gml_pragma(["MarkTagAsUsed", "a", "b", "c"])\n'
             "GMRuntime.gml_show_debug_overlay(true)\n"
@@ -6601,32 +5701,23 @@ class TestGMLStatementTranspiler(unittest.TestCase):
             transpile_gml_code("weak_ref_any_alive(items, 0, 1, true);", indent="")
 
     def test_platform_service_helpers_lower_to_runtime_and_builtins(self):
-        self.assertEqual(
-            transpile_gml_expression("steam_is_initialized()"),
-            "GMRuntime.gml_steam_is_initialized()",
-        )
-        self.assertEqual(
-            transpile_gml_expression("browser_width + browser_height"),
+        self._assert_expression("steam_is_initialized()", "GMRuntime.gml_steam_is_initialized()")
+        self._assert_expression(
+            "browser_width + browser_height",
             'GMRuntime.gml_add(GMRuntime.gml_builtin_global("browser_width"), GMRuntime.gml_builtin_global("browser_height"))',
         )
-        self.assertEqual(
-            transpile_gml_expression("webgl_enabled"),
-            'GMRuntime.gml_builtin_global("webgl_enabled")',
-        )
-        self.assertEqual(
-            transpile_gml_code(
-                'browser_input_capture(true);'
-                'domain = url_get_domain();'
-                'url_open_ext("https://example.com", "_blank");'
-                'signed_in = xboxlive_user_is_signed_in();'
-                'wallpaper_set_subscriptions(subscriptions);'
-                'cloud_id = cloud_synchronise();'
-                'steam_set_achievement("ACH_WIN");'
-                'iap_activate();'
-                'xboxlive_achievements_set_progress(user_id, "Game_Completed", 100);'
-                'xboxlive_matchmaking_create();',
-                indent="",
-            ),
+        self._assert_expression("webgl_enabled", 'GMRuntime.gml_builtin_global("webgl_enabled")')
+        self._assert_code(
+            'browser_input_capture(true);'
+            'domain = url_get_domain();'
+            'url_open_ext("https://example.com", "_blank");'
+            'signed_in = xboxlive_user_is_signed_in();'
+            'wallpaper_set_subscriptions(subscriptions);'
+            'cloud_id = cloud_synchronise();'
+            'steam_set_achievement("ACH_WIN");'
+            'iap_activate();'
+            'xboxlive_achievements_set_progress(user_id, "Game_Completed", 100);'
+            'xboxlive_matchmaking_create();',
             "GMRuntime.gml_browser_input_capture(true)\n"
             "domain = GMRuntime.gml_url_get_domain()\n"
             'GMRuntime.gml_url_open_ext("https://example.com", "_blank")\n'
@@ -6640,14 +5731,11 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_admob_extension_calls_lower_to_quiet_runtime_bridge(self):
-        self.assertEqual(
-            transpile_gml_code(
-                "if AdMob_Interstitial_IsLoaded() {"
-                "AdMob_Interstitial_Show();"
-                "} "
-                "AdMob_Banner_Hide();",
-                indent="",
-            ),
+        self._assert_code(
+            "if AdMob_Interstitial_IsLoaded() {"
+            "AdMob_Interstitial_Show();"
+            "} "
+            "AdMob_Banner_Hide();",
             'if GMRuntime.gml_bool(GMRuntime.gml_admob_extension_call("AdMob_Interstitial_IsLoaded", [])):\n'
             '\tGMRuntime.gml_admob_extension_call("AdMob_Interstitial_Show", [])\n'
             'GMRuntime.gml_admob_extension_call("AdMob_Banner_Hide", [])',
@@ -6866,10 +5954,7 @@ class TestGMLStatementTranspiler(unittest.TestCase):
         )
 
     def test_sprite_get_name_reads_the_asset_registry(self):
-        self.assertEqual(
-            transpile_gml_expression("sprite_get_name(sprite_index)"),
-            "GMRuntime.gml_sprite_get_name(sprite_index)",
-        )
+        self._assert_expression("sprite_get_name(sprite_index)", "GMRuntime.gml_sprite_get_name(sprite_index)")
 
     def test_path_builtins_are_predeclared_instance_state(self):
         instance_variables: set[str] = set()

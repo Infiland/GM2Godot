@@ -79,12 +79,22 @@ var _wait = 0
 var _results = {}
 
 
+func _ready():
+	# A busy renderer can present its first frame several process ticks after startup.
+	if DisplayServer.get_name() != "headless":
+		RenderingServer.frame_post_draw.connect(_advance_probe)
+
+
 func _process(_delta):
 	_frames += 1
 	if _frames > 600:
 		print("VIEWS_TIMEOUT stage " + str(_stage))
 		get_tree().quit(1)
-		return
+	elif DisplayServer.get_name() == "headless":
+		_advance_probe()
+
+
+func _advance_probe():
 	var scope = GMRuntime.gml_global_scope()
 	if not scope.has("gui_draws"):
 		return

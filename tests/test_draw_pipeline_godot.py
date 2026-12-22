@@ -26,6 +26,7 @@ from src.conversion.script_generator import ObjectRuntimeConfig, generate_script
 from tests.godot_test_support import (
     find_smoke_godot_binary as _find_godot_binary,
     write_fixture_text as _write_text,
+    write_object_scene,
 )
 
 _SHADER_SOURCE = textwrap.dedent(
@@ -107,19 +108,6 @@ _EVENT_NUMBERS = {
 }
 
 
-def _object_scene(name: str) -> str:
-    return textwrap.dedent(
-        f"""\
-        [gd_scene load_steps=2 format=3]
-
-        [ext_resource type="Script" path="res://objects/{name}/{name}.gd" id="1"]
-
-        [node name="{name}" type="Node2D"]
-        script = ExtResource("1")
-        """
-    )
-
-
 def _write_objects(project_dir: Path) -> None:
     for name, (sources, variables) in _OBJECTS.items():
         events: list[JsonObject] = [
@@ -140,9 +128,7 @@ def _write_objects(project_dir: Path) -> None:
             # assigned a new depth.
             script = script.replace("\tdepth = -300\n", "\tdepth = -300\n\tz_during = z_index\n")
             assert "z_during = z_index" in script
-        object_dir = project_dir / "objects" / name
-        _write_text(object_dir / f"{name}.gd", script)
-        _write_text(object_dir / f"{name}.tscn", _object_scene(name))
+        write_object_scene(project_dir, name, script)
 
 
 def _write_registry(project_dir: Path) -> None:

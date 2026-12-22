@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -11,8 +10,9 @@ from src.conversion.asset_registry import AssetRegistryConverter
 from src.conversion.gml_runtime import write_gml_runtime
 from src.conversion.scripts import ScriptConverter
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
-    run_headless_scene,
+    require_smoke_godot,
+    run_smoke_scene,
+    smoke_scene_text,
     write_fixture_text as _write_text,
 )
 
@@ -110,9 +110,7 @@ def _write_gm_project(gm_dir: Path) -> None:
 
 class TestScriptRuntimeGodotSmoke(unittest.TestCase):
     def test_script_execute_legacy_arguments_and_callable_lookup(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         smoke_script = textwrap.dedent(
             """\
@@ -244,16 +242,7 @@ class TestScriptRuntimeGodotSmoke(unittest.TestCase):
             """
         )
 
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node2D"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node2D")
 
         with tempfile.TemporaryDirectory() as gm_tmp, tempfile.TemporaryDirectory() as godot_tmp:
             gm_dir = Path(gm_tmp)
@@ -274,11 +263,7 @@ class TestScriptRuntimeGodotSmoke(unittest.TestCase):
             _write_text(project_dir / "smoke.gd", smoke_script)
             _write_text(project_dir / "smoke.tscn", smoke_scene)
 
-            try:
-                result = run_headless_scene(godot_binary, project_dir, 'smoke.tscn', timeout=30)
-            except subprocess.TimeoutExpired as exc:
-                output = exc.output.decode("utf-8", errors="replace") if isinstance(exc.output, bytes) else str(exc.output or "")
-                self.fail("Godot script runtime smoke timed out\n" + output)
+            result = run_smoke_scene(self, godot_binary, project_dir, "script runtime")
 
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("SCRIPT_RUNTIME_SMOKE_OK", result.stdout)

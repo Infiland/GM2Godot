@@ -868,12 +868,6 @@ class GameMakerResourceIndex(BaseConverter):
         return generated_nested_resource_path(kind, subfolder, name, extension, suffix=suffix)
 
     @staticmethod
-    def _kind_from_yyp_path(yyp_path: str) -> str:
-        if not yyp_path or "/" not in yyp_path:
-            return ""
-        return yyp_path.split("/", 1)[0]
-
-    @staticmethod
     def _name_from_yyp_path(yyp_path: JsonValue) -> str:
         if not yyp_path:
             return ""

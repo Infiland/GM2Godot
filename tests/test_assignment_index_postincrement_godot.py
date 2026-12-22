@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -9,7 +8,7 @@ from pathlib import Path
 from src.conversion.gml_runtime import write_gml_runtime
 from src.conversion.gml_transpiler import transpile_gml_code
 from src.conversion.godot_validation import find_godot_binary
-from tests.godot_test_support import write_fixture_text as _write_text
+from tests.godot_test_support import require_godot_build, run_smoke_scene, write_fixture_text as _write_text
 
 
 class TestAssignmentIndexPostincrementGodotSmoke(unittest.TestCase):
@@ -18,20 +17,7 @@ class TestAssignmentIndexPostincrementGodotSmoke(unittest.TestCase):
         if godot_binary is None:
             self.skipTest("Godot binary not available")
 
-        version_result = subprocess.run(
-            [godot_binary, "--version"],
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=10,
-        )
-        self.assertEqual(version_result.returncode, 0, version_result.stdout)
-        if version_result.stdout.strip() != "4.7.2.stable.official.ed1daf0bf":
-            self.skipTest(
-                "Exact Godot 4.7.2 required; found "
-                + version_result.stdout.strip()
-            )
+        require_godot_build(self, godot_binary)
 
         converted = transpile_gml_code(
             textwrap.dedent(
@@ -88,29 +74,9 @@ class TestAssignmentIndexPostincrementGodotSmoke(unittest.TestCase):
             _write_text(project_dir / "smoke.gd", smoke_script)
             _write_text(project_dir / "smoke.tscn", smoke_scene)
 
-            try:
-                result = subprocess.run(
-                    [
-                        godot_binary,
-                        "--headless",
-                        "--path",
-                        str(project_dir),
-                        "--scene",
-                        "res://smoke.tscn",
-                    ],
-                    check=False,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    timeout=30,
-                )
-            except subprocess.TimeoutExpired as exc:
-                output = (
-                    exc.output.decode("utf-8", errors="replace")
-                    if isinstance(exc.output, bytes)
-                    else str(exc.output or "")
-                )
-                self.fail("Godot assignment-index postincrement smoke timed out\n" + output)
+            result = run_smoke_scene(
+                self, godot_binary, project_dir, "assignment-index postincrement", scene="res://smoke.tscn", scene_flag=True,
+            )
 
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("ASSIGNMENT_INDEX_POSTINCREMENT_OK", result.stdout)

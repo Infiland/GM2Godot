@@ -9,7 +9,9 @@ from pathlib import Path
 
 from src.conversion.gml_runtime import write_gml_runtime
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
+    require_smoke_godot,
+    run_logged_scene,
+    smoke_scene_text,
     write_fixture_text as _write_text,
 )
 
@@ -160,16 +162,7 @@ def _write_smoke_scene(project_dir: Path) -> None:
         \tget_tree().quit(0)
         """
     )
-    smoke_scene = textwrap.dedent(
-        """\
-        [gd_scene load_steps=2 format=3]
-
-        [ext_resource type="Script" path="res://smoke.gd" id="1"]
-
-        [node name="Smoke" type="Node2D"]
-        script = ExtResource("1")
-        """
-    )
+    smoke_scene = smoke_scene_text("Node2D", script_id="1")
     _write_text(project_dir / "input_probe.gd", input_probe_script)
     _write_text(project_dir / "smoke.gd", smoke_script)
     _write_text(project_dir / "smoke.tscn", smoke_scene)
@@ -262,9 +255,7 @@ _CLEAR_SMOKE_SCRIPT = textwrap.dedent(
 
 class TestGameInputGodotSmoke(unittest.TestCase):
     def test_input_bridge_tracks_edges_and_coordinates(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         with tempfile.TemporaryDirectory() as tmpdir:
             project_dir = Path(tmpdir)
@@ -275,36 +266,14 @@ class TestGameInputGodotSmoke(unittest.TestCase):
             write_gml_runtime(str(project_dir))
             _write_smoke_scene(project_dir)
 
-            godot_env = dict(os.environ)
-            godot_env["HOME"] = str(project_dir)
-            result = subprocess.run(
-                [
-                    godot_binary,
-                    "--headless",
-                    "--log-file",
-                    str(project_dir / "godot.log"),
-                    "--path",
-                    str(project_dir),
-                    "--scene",
-                    "res://smoke.tscn",
-                    "--quit-after",
-                    "10",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-                env=godot_env,
-            )
+            result = run_logged_scene(godot_binary, project_dir)
             output = result.stdout + result.stderr
 
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("GAME_INPUT_SMOKE_OK", output)
 
     def test_io_clear_and_mouse_clear_follow_gamemaker(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         with tempfile.TemporaryDirectory() as tmpdir:
             project_dir = Path(tmpdir)

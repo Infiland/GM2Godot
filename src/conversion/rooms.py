@@ -6,7 +6,6 @@ import posixpath
 import re
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
 from typing import Literal, TypedDict
 
 from src.conversion.architecture_policy import (
@@ -25,6 +24,7 @@ from src.conversion.gml_transpiler import (
 from src.conversion.instance_change_diagnostics import record_instance_change_reads
 from src.conversion.instance_change_names import InstanceChangeNames, collect_instance_change_names
 from src.conversion.json_values import JsonObject, JsonValue
+from src.conversion.manifest_resources import DeclaredResource
 from src.conversion.object_variables import (
     VariableDefinition,
     parse_variable_definitions,
@@ -175,14 +175,6 @@ class RoomProcessResult(TypedDict):
     scene_path: str
 
 
-@dataclass(frozen=True)
-class _DeclaredRoomResource:
-    name: str
-    source_path: str | None
-    owner_source_path: str | None
-    manifest_field: str | None
-
-
 class _RoomCreationCodeBlocked(Exception):
     """Stop one room when declared creation code cannot be converted safely."""
 
@@ -230,7 +222,7 @@ class RoomConverter(BaseConverter):
     def _declared_room_resources(
         self,
         index: GameMakerResourceIndex,
-    ) -> tuple[_DeclaredRoomResource, ...] | None:
+    ) -> tuple[DeclaredResource, ...] | None:
         """Return rooms selected by a valid YYP, including rejected paths."""
         manifest = index.project_manifest
         if index.yyp_data is None or manifest is None:
@@ -240,7 +232,7 @@ class RoomConverter(BaseConverter):
         if not isinstance(raw_resources, list):
             return ()
 
-        declared: dict[str, _DeclaredRoomResource] = {}
+        declared: dict[str, DeclaredResource] = {}
         for resource_index, raw_resource in enumerate(
             raw_resources
         ):
@@ -278,7 +270,7 @@ class RoomConverter(BaseConverter):
             field = f"resources[{resource_index}].id.path"
             declared.setdefault(
                 name,
-                _DeclaredRoomResource(
+                DeclaredResource(
                     name=name,
                     source_path=raw_path if isinstance(raw_path, str) else None,
                     owner_source_path=manifest.yyp_path,
@@ -290,33 +282,13 @@ class RoomConverter(BaseConverter):
 
     def _report_unavailable_declared_room(
         self,
-        resource: _DeclaredRoomResource,
+        resource: DeclaredResource,
     ) -> None:
         if resource.source_path is None:
             reason = "its manifest source path was rejected"
         else:
             reason = f"metadata is unavailable at {resource.source_path!r}"
-        message = (
-            "Warning: Skipping manifest-declared GameMaker room "
-            f"{resource.name!r} because {reason}."
-        )
-        if self.diagnostics is not None:
-            self.diagnostics.add(
-                "warning",
-                "GM2GD-ROOM-SOURCE-UNAVAILABLE",
-                message,
-                source_path=self._diagnostic_source_path(
-                    resource.owner_source_path
-                ),
-                resource=resource.name,
-                resource_type="room",
-                manifest_entry=resource.manifest_field,
-                workaround=(
-                    "Restore the declared GameMaker room .yy metadata inside "
-                    "the project root or remove the stale YYP declaration."
-                ),
-            )
-        self._safe_log(message)
+        self._report_unavailable_resource("room", resource, reason=reason)
 
     def _generate_room_scene(
         self,

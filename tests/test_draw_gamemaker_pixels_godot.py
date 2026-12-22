@@ -1,8 +1,7 @@
 """Draw functions light the pixels GameMaker's runner lights.
 
-The generated runtime draws into a Godot window rendered with OpenGL under
-``xvfb-run``, and the frame is compared with what the GameMaker HTML5 runner
-draws:
+The generated runtime draws into a Godot window rendered with OpenGL.
+These tests compare its pixels with the GameMaker HTML5 runner.
 
 - a line covers the same pixels whichever end it starts from (yyWebGL.js
   WebGL_draw_line_width_color_RELEASE builds the same quad either way);
@@ -21,9 +20,6 @@ draws:
 from __future__ import annotations
 
 import math
-import os
-import shutil
-import subprocess
 import tempfile
 import unittest
 from collections.abc import Callable, Iterable
@@ -33,7 +29,7 @@ from typing import ClassVar
 from PIL import Image
 
 from src.conversion.gml_runtime import write_gml_runtime
-from tests.godot_test_support import find_smoke_godot_binary, write_fixture_text
+from tests.godot_test_support import render_frame, require_smoke_godot, write_fixture_text
 
 _SIZE = 128
 _FRAME = (5, 3)
@@ -243,20 +239,13 @@ def _region_pixels(image: Image.Image, region: Region) -> Iterable[tuple[int, in
 
 
 class TestDrawGameMakerPixelsGodot(unittest.TestCase):
-    workspace: ClassVar[tempfile.TemporaryDirectory[str]]
     frame: ClassVar[Image.Image]
 
     @classmethod
     def setUpClass(cls) -> None:
-        godot_binary = find_smoke_godot_binary()
-        if godot_binary is None:
-            raise unittest.SkipTest("Godot binary not available")
-        if shutil.which("xvfb-run") is None:
-            raise unittest.SkipTest("xvfb-run is not available for an OpenGL render")
-        cls.workspace = tempfile.TemporaryDirectory()
-        project_dir = Path(cls.workspace.name) / "project"
-        movie_dir = Path(cls.workspace.name) / "movie"
-        movie_dir.mkdir(parents=True)
+        godot_binary = require_smoke_godot()
+        workspace = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        project_dir = workspace / "project"
         write_gml_runtime(str(project_dir))
         write_fixture_text(project_dir / "project.godot", _project_settings())
         write_fixture_text(project_dir / "draw.gd", _draw_script())
@@ -265,44 +254,7 @@ class TestDrawGameMakerPixelsGodot(unittest.TestCase):
             '[gd_scene load_steps=2 format=3]\n\n[ext_resource type="Script" path="res://draw.gd" id="1"]\n\n'
             '[node name="Draw" type="Node2D"]\nscript = ExtResource("1")\n',
         )
-        completed = subprocess.run(
-            [
-                "xvfb-run",
-                "-a",
-                "-s",
-                f"-screen 0 {_SIZE + 64}x{_SIZE + 64}x24",
-                godot_binary,
-                "--path",
-                str(project_dir),
-                "--rendering-driver",
-                "opengl3",
-                "--write-movie",
-                str(movie_dir / "frame.png"),
-                "--fixed-fps",
-                "60",
-                "--quit-after",
-                "3",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=300,
-            check=False,
-            env=dict(os.environ, HOME=str(cls.workspace.name)),
-        )
-        output = completed.stdout + completed.stderr
-        frames = sorted(movie_dir.glob("frame*.png"))
-        if not frames:
-            cls.workspace.cleanup()
-            raise unittest.SkipTest("OpenGL rendering is unavailable: " + output[-2000:])
-        if "SCRIPT ERROR" in output:
-            cls.workspace.cleanup()
-            raise AssertionError(output)
-        with Image.open(frames[-1]) as image:
-            cls.frame = image.convert("RGB")
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.workspace.cleanup()
+        cls.frame = render_frame(godot_binary, project_dir, workspace, _SIZE, _SIZE)
 
     def _assert_region(self, region: Region, expected: Callable[[int, int], Pixel | None]) -> None:
         self.assertEqual(self.frame.size, (_SIZE, _SIZE))

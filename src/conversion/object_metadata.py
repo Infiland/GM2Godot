@@ -6,11 +6,14 @@ an owner's current stage; source resolution and event sanitation stay there.
 
 from dataclasses import dataclass, field
 
-from src.conversion.json_values import JsonObject, JsonScalar, JsonValue
-
-
-def _empty_object() -> JsonObject:
-    return {}
+from src.conversion.json_values import (
+    JsonObject,
+    JsonScalar,
+    JsonValue,
+    coerce_json_int,
+    empty_json_object,
+    named_object_reference,
+)
 
 
 @dataclass(frozen=True)
@@ -20,22 +23,15 @@ class GameMakerObjectMetadata:
     event_count: int = 0
     persistent: bool = False
     solid: bool = False
-    raw_data: JsonObject = field(default_factory=_empty_object)
+    raw_data: JsonObject = field(default_factory=empty_json_object)
     source_context: str = field(default="", compare=False, repr=False)
-
-
-def _reference_name(value: JsonValue) -> str | None:
-    if not isinstance(value, dict):
-        return None
-    name = value.get("name")
-    return name if isinstance(name, str) and name else None
 
 
 def parse_gamemaker_object_metadata(
     data: JsonObject, *, source_context: str
 ) -> GameMakerObjectMetadata:
-    sprite_name = _reference_name(data.get("spriteId"))
-    parent_name = _reference_name(data.get("parentObjectId"))
+    sprite_name = named_object_reference(data.get("spriteId"))
+    parent_name = named_object_reference(data.get("parentObjectId"))
     events = data.get("eventList")
     event_count = sum(isinstance(event, dict) for event in events) if isinstance(events, list) else 0
     return GameMakerObjectMetadata(
@@ -101,12 +97,7 @@ def capture_gamemaker_event_type(event: JsonObject) -> JsonScalar:
 
 def gamemaker_event_integer(value: JsonValue) -> int:
     """Apply the existing input/script integer coercion, without inventing one."""
-    if isinstance(value, (str, int, float)):
-        return int(value)
-    raise TypeError(
-        "int() argument must be a string, a bytes-like object or a real number, "
-        f"not '{type(value).__name__}'"
-    )
+    return coerce_json_int(value)
 
 
 @dataclass(frozen=True)

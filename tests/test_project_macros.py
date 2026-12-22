@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,51 +9,14 @@ from src.conversion.gml_transpiler import (
     transpile_gml_expression,
 )
 from src.conversion.project_macros import collect_project_macro_values
-
-
-def _write_project_resources(
-    project_dir: Path,
-    resources: list[tuple[str, str]],
-) -> None:
-    entries: list[dict[str, object]] = []
-    resource_types = {
-        "objects": "GMObject",
-        "rooms": "GMRoom",
-        "scripts": "GMScript",
-    }
-    for kind, name in resources:
-        relative_path = f"{kind}/{name}/{name}.yy"
-        entries.append({"id": {"name": name, "path": relative_path}})
-        yy_data: dict[str, object] = {
-            "%Name": name,
-            "name": name,
-            "resourceType": resource_types[kind],
-        }
-        if kind == "objects":
-            yy_data["eventList"] = [{"eventType": 0, "eventNum": 0}]
-        elif kind == "rooms":
-            yy_data["creationCodeFile"] = "RoomCreationCode.gml"
-            yy_data["layers"] = []
-        yy_path = project_dir / relative_path
-        yy_path.parent.mkdir(parents=True, exist_ok=True)
-        yy_path.write_text(json.dumps(yy_data), encoding="utf-8")
-    (project_dir / "Project.yyp").write_text(
-        json.dumps(
-            {
-                "resources": entries,
-                "RoomOrderNodes": [],
-                "resourceType": "GMProject",
-            }
-        ),
-        encoding="utf-8",
-    )
+from tests.gamemaker_project_support import write_project_resources
 
 
 class TestProjectMacros(unittest.TestCase):
     def test_collects_deterministic_configuration_overrides(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             project_dir = Path(temp_dir)
-            _write_project_resources(
+            write_project_resources(
                 project_dir,
                 [("scripts", "AConfig"), ("scripts", "ZDefaults")],
             )
@@ -93,7 +55,7 @@ class TestProjectMacros(unittest.TestCase):
     def test_expands_recursive_cross_file_macros_and_rejects_cycles(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             project_dir = Path(temp_dir)
-            _write_project_resources(
+            write_project_resources(
                 project_dir,
                 [
                     ("scripts", "Base"),
@@ -138,7 +100,7 @@ class TestProjectMacros(unittest.TestCase):
     def test_ignores_orphan_macro_sources_and_keeps_yyp_override_order(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             project_dir = Path(temp_dir)
-            _write_project_resources(
+            write_project_resources(
                 project_dir,
                 [
                     ("scripts", "ZReferencedFirst"),

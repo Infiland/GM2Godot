@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import sys
 import tempfile
 import threading
@@ -30,6 +29,7 @@ from src.conversion.converter import (
 from src.conversion.diagnostics import DIAGNOSTIC_REPORT_JSON_RELATIVE_PATH
 from src.conversion.generation_inventory import GenerationInventory
 from src.conversion.project_godot import ConversionPreflightError
+from tests.converter_test_support import ProjectDirectoryCase
 
 
 class TestConversionCategories(unittest.TestCase):
@@ -1439,13 +1439,11 @@ class TestConverterOutcomes(unittest.TestCase):
         self.assertEqual(late_refresh["attempt_outcome"].state, "failed")
 
 
-class TestConverterSkipsDisabled(unittest.TestCase):
+class TestConverterSkipsDisabled(ProjectDirectoryCase):
     """Converter.convert() should skip converters whose setting is False."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         self.statuses: list[str] = []
 
         # Create minimal GM project structure
@@ -1455,10 +1453,6 @@ class TestConverterSkipsDisabled(unittest.TestCase):
         # Create minimal Godot project
         with open(os.path.join(self.godot_dir, "project.godot"), "w", encoding="utf-8") as f:
             f.write('[application]\nconfig/name="Test"\n')
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def test_all_disabled_runs_no_converters(self):
         conversion_running = threading.Event()
@@ -1521,13 +1515,11 @@ class TestConverterSkipsDisabled(unittest.TestCase):
         self.assertIn("Could not parse GameMaker project .yyp", report["diagnostics"][0]["message"])
 
 
-class TestConverterRespectsRunningFlag(unittest.TestCase):
+class TestConverterRespectsRunningFlag(ProjectDirectoryCase):
     """Converter.convert() should check conversion_running between converters."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         self.statuses: list[str] = []
 
         with open(os.path.join(self.gm_dir, "Test.yyp"), "w", encoding="utf-8") as f:
@@ -1535,10 +1527,6 @@ class TestConverterRespectsRunningFlag(unittest.TestCase):
 
         with open(os.path.join(self.godot_dir, "project.godot"), "w", encoding="utf-8") as f:
             f.write('[application]\nconfig/name="Test"\n')
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def test_stops_when_flag_cleared(self):
         conversion_running = threading.Event()

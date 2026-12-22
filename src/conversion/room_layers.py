@@ -10,7 +10,14 @@ from src.conversion.architecture_policy import (
     layer_policy_metadata_lines,
 )
 from src.conversion.gamemaker_json import decode_gamemaker_json
-from src.conversion.json_values import JsonObject, JsonValue
+from src.conversion.json_values import (
+    JsonObject,
+    JsonValue,
+    coerce_json_int,
+    json_float_or,
+    json_int_or,
+    layout_integer as _coerce_int,
+)
 from src.conversion.room_creation_code import (
     CreationCodeSourceResolver,
     resolve_instance_creation_code,
@@ -943,12 +950,12 @@ def _camera_node_lines(context: RoomLayerSerializationContext) -> list[str]:
         )
 
     view_fields = RoomViewFields(views[0], context.room.yy_path)
-    xview = _coerce_float(view_fields.xview_value)
-    yview = _coerce_float(view_fields.yview_value)
-    wview = _coerce_float(view_fields.wview_value)
-    hview = _coerce_float(view_fields.hview_value)
-    wport = _coerce_float(view_fields.wport_value)
-    hport = _coerce_float(view_fields.hport_value)
+    xview = json_float_or(view_fields.xview_value)
+    yview = json_float_or(view_fields.yview_value)
+    wview = json_float_or(view_fields.wview_value)
+    hview = json_float_or(view_fields.hview_value)
+    wport = json_float_or(view_fields.wport_value)
+    hport = json_float_or(view_fields.hport_value)
     lines = [
         '[node name="ViewCamera" type="Camera2D" parent="."]',
         "position = Vector2({x}, {y})".format(
@@ -1116,39 +1123,16 @@ def _godot_color(value: JsonValue) -> str:
 
 
 def _decode_gamemaker_colour(value: JsonValue) -> list[float]:
-    try:
-        if not isinstance(value, (str, int, float)):
-            raise TypeError
-        packed = int(value)
-    except (TypeError, ValueError):
-        packed = 4278190080
-    packed = packed & 0xFFFFFFFF
-    return [
-        (packed & 0xFF) / 255.0,
-        ((packed >> 8) & 0xFF) / 255.0,
-        ((packed >> 16) & 0xFF) / 255.0,
-        ((packed >> 24) & 0xFF) / 255.0,
-    ]
+    packed = json_int_or(value, 0xFF000000)
+    return [((packed >> shift) & 0xFF) / 255.0 for shift in (0, 8, 16, 24)]
 
 
 def _gamemaker_colour_blend(value: JsonValue) -> int:
-    try:
-        if not isinstance(value, (str, int, float)):
-            raise TypeError
-        packed = int(value)
-    except (TypeError, ValueError):
-        return 0xFFFFFF
-    return packed & 0xFFFFFF
+    return json_int_or(value, 0xFFFFFF) & 0xFFFFFF
 
 
 def _gamemaker_colour_alpha(value: JsonValue) -> float:
-    try:
-        if not isinstance(value, (str, int, float)):
-            raise TypeError
-        packed = int(value)
-    except (TypeError, ValueError):
-        return 1.0
-    packed = packed & 0xFFFFFFFF
+    packed = json_int_or(value, 0xFFFFFFFF) & 0xFFFFFFFF
     if packed <= 0xFFFFFF:
         return 1.0
     return ((packed >> 24) & 0xFF) / 255.0
@@ -1373,38 +1357,15 @@ def _item_names(items: list[JsonObject]) -> list[str]:
     return [name for name in names if name]
 
 
-def _coerce_int(value: JsonValue) -> int:
-    try:
-        return int(float(value)) if isinstance(value, (str, int, float)) else 0
-    except (TypeError, ValueError):
-        return 0
-
-
 def _require_int(value: JsonValue, label: str) -> int:
     try:
-        if not isinstance(value, (str, int, float)):
-            raise TypeError
-        return int(value)
+        return coerce_json_int(value)
     except (TypeError, ValueError):
         raise ValueError(f"{label} must be an integer") from None
 
 
-def _coerce_float(value: JsonValue) -> float:
-    try:
-        return float(value) if isinstance(value, (str, int, float)) else 0.0
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def _number(value: JsonValue) -> float:
-    try:
-        return float(value) if isinstance(value, (str, int, float)) else 0.0
-    except (TypeError, ValueError):
-        return 0.0
-
-
 def _format_number(value: JsonValue) -> str:
-    number = _number(value)
+    number = json_float_or(value)
     if number.is_integer():
         return str(int(number))
     return str(number)
@@ -1412,8 +1373,8 @@ def _format_number(value: JsonValue) -> str:
 
 def _position_line(x: JsonValue, y: JsonValue, offset: LayerOffset) -> str:
     return "position = Vector2({x}, {y})".format(
-        x=_format_number(_number(x) + offset[0]),
-        y=_format_number(_number(y) + offset[1]),
+        x=_format_number(json_float_or(x) + offset[0]),
+        y=_format_number(json_float_or(y) + offset[1]),
     )
 
 
@@ -1430,7 +1391,7 @@ def _layer_offset(layer: JsonObject) -> LayerOffset:
     changes (_gml_layer_set_node_offset).
     """
     layer_fields = RoomLayerFields(layer, "")
-    return (_number(layer_fields.x), _number(layer_fields.y))
+    return (json_float_or(layer_fields.x), json_float_or(layer_fields.y))
 
 
 def _element_offset(element_type: str, offset: LayerOffset) -> LayerOffset:
@@ -1444,11 +1405,7 @@ def _godot_rotation_degrees(value: JsonValue) -> str:
     image_angle page: 90 is up), while a positive Godot rotation turns
     clockwise because y points down, so the angle changes sign.
     """
-    try:
-        number = float(value) if isinstance(value, (str, int, float)) else 0.0
-    except (TypeError, ValueError):
-        number = 0.0
-    return _format_number(-number)
+    return _format_number(-json_float_or(value))
 
 
 def _sanitize_node_name(name: JsonValue) -> str:

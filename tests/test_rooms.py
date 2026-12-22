@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import sys
 import tempfile
 import threading
@@ -40,6 +39,7 @@ from src.conversion.rooms import (
     RoomConverter,
     render_room_runtime_script,
 )
+from tests.converter_test_support import ProjectDirectoryCase, assert_resource_counts, diagnostics_for
 
 
 def _write_file(path: str, content: str) -> None:
@@ -205,16 +205,10 @@ def _node_block(scene: str, node_name: str) -> list[str]:
     return block
 
 
-class TestRoomConverter(unittest.TestCase):
+class TestRoomConverter(ProjectDirectoryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         self.progress: list[int | float] = []
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _make_converter(
         self,
@@ -338,20 +332,11 @@ class TestRoomConverter(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=2, skipped=2),
-        )
+        assert_resource_counts(self, converter, requested=2, skipped=2)
         self.assertFalse(
             os.path.exists(os.path.join(self.godot_dir, "rooms", "r_orphan"))
         )
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-ROOM-SOURCE-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-ROOM-SOURCE-UNAVAILABLE")
         self.assertEqual(
             {diagnostic.resource for diagnostic in unavailable},
             {"r_rejected", "r_cross_family"},
@@ -1333,11 +1318,7 @@ class TestRoomConverter(unittest.TestCase):
         # (The code after the if statement also runs when the branch is not taken.)
         self.assertIn('\tGMRuntime.gml_variable_instance_set(_gm_instance, "hp", 2)', method)
         self.assertEqual(
-            [
-                diagnostic
-                for diagnostic in diagnostics.diagnostics()
-                if diagnostic.code == "GM2GD-GML-INSTANCE-CHANGE-DEFERRED"
-            ],
+            diagnostics_for(diagnostics, "GM2GD-GML-INSTANCE-CHANGE-DEFERRED"),
             [],
         )
 
@@ -1388,11 +1369,7 @@ class TestRoomConverter(unittest.TestCase):
         )
 
         converter.convert_all()
-        recorded = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-GML-INSTANCE-CHANGE-DEFERRED"
-        ]
+        recorded = diagnostics_for(diagnostics, "GM2GD-GML-INSTANCE-CHANGE-DEFERRED")
 
         self.assertEqual(len(recorded), 2)
         by_file = {os.path.basename(str(diagnostic.source_path)): diagnostic for diagnostic in recorded}
@@ -1463,11 +1440,7 @@ class TestRoomConverter(unittest.TestCase):
         )
 
         converter.convert_all()
-        recorded = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-GML-INSTANCE-CHANGE-DEFERRED"
-        ]
+        recorded = diagnostics_for(diagnostics, "GM2GD-GML-INSTANCE-CHANGE-DEFERRED")
 
         self.assertEqual(
             [(os.path.basename(str(d.source_path)), d.line) for d in recorded],
@@ -1967,11 +1940,7 @@ class TestRoomConverter(unittest.TestCase):
         ]
         self.assertTrue(missing_logs)
         self.assertTrue(all(log.startswith("Warning:") for log in missing_logs))
-        missing_diagnostics = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-ROOM-CREATION-MISSING"
-        ]
+        missing_diagnostics = diagnostics_for(diagnostics, "GM2GD-ROOM-CREATION-MISSING")
         self.assertEqual(len(missing_diagnostics), 1, missing_diagnostics)
         self.assertEqual(missing_diagnostics[0].source_path, missing_path)
         self.assertEqual(missing_diagnostics[0].resource, "r_missing_code")
@@ -2025,11 +1994,7 @@ class TestRoomConverter(unittest.TestCase):
         ) as project_file:
             self.assertIn('run/main_scene="res://keep.tscn"', project_file.read())
 
-        read_diagnostics = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-ROOM-CREATION-READ"
-        ]
+        read_diagnostics = diagnostics_for(diagnostics, "GM2GD-ROOM-CREATION-READ")
         self.assertEqual(
             {diagnostic.code for diagnostic in diagnostics.diagnostics()},
             {"GM2GD-ROOM-CREATION-READ", "GM2GD-WARNING"},
@@ -2042,9 +2007,7 @@ class TestRoomConverter(unittest.TestCase):
         self.assertEqual(diagnostic.event, "room creation code")
 
         self.assertEqual(diagnostic.severity, "warning")
-        startup_diagnostics = [
-            row for row in diagnostics.diagnostics() if row.code == "GM2GD-WARNING"
-        ]
+        startup_diagnostics = diagnostics_for(diagnostics, "GM2GD-WARNING")
         self.assertEqual(len(startup_diagnostics), 1, startup_diagnostics)
         self.assertEqual(startup_diagnostics[0].to_dict(), {
             "severity": "warning",
@@ -2121,11 +2084,7 @@ class TestRoomConverter(unittest.TestCase):
         converter = self._make_converter(diagnostics=diagnostics)
         converter.convert_all()
 
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), len(room_names), rejected)
         self.assertEqual(
             {diagnostic.source_path for diagnostic in rejected},
@@ -2270,11 +2229,7 @@ class TestRoomConverter(unittest.TestCase):
                 )
             )
         )
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1, rejected)
         self.assertEqual(
             rejected[0].source_path,
@@ -2317,11 +2272,7 @@ class TestRoomConverter(unittest.TestCase):
             "r_instance_cross_owner.gd",
         )
         self.assertFalse(os.path.exists(room_script))
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1, rejected)
         self.assertEqual(
             rejected[0].source_path,
@@ -2381,11 +2332,7 @@ class TestRoomConverter(unittest.TestCase):
         self.assertEqual(counts.completed, 0)
         self.assertEqual(counts.skipped, 1)
         self.assertEqual(counts.failed, 0)
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 4, rejected)
         self.assertTrue(
             all(
@@ -2732,11 +2679,7 @@ class TestRoomConverter(unittest.TestCase):
         ) as project_file:
             self.assertIn('run/main_scene="res://keep.tscn"', project_file.read())
 
-        transpile_diagnostics = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-GML-TRANSPILE"
-        ]
+        transpile_diagnostics = diagnostics_for(diagnostics, "GM2GD-GML-TRANSPILE")
         self.assertEqual(
             {diagnostic.code for diagnostic in diagnostics.diagnostics()},
             {"GM2GD-GML-TRANSPILE", "GM2GD-WARNING"},
@@ -2752,9 +2695,7 @@ class TestRoomConverter(unittest.TestCase):
         )
 
         self.assertEqual(diagnostic.severity, "warning")
-        startup_diagnostics = [
-            row for row in diagnostics.diagnostics() if row.code == "GM2GD-WARNING"
-        ]
+        startup_diagnostics = diagnostics_for(diagnostics, "GM2GD-WARNING")
         self.assertEqual(len(startup_diagnostics), 1, startup_diagnostics)
         self.assertEqual(startup_diagnostics[0].to_dict(), {
             "severity": "warning",
@@ -2836,11 +2777,7 @@ class TestRoomConverter(unittest.TestCase):
         ]
         self.assertTrue(missing_logs)
         self.assertTrue(all(log.startswith("Warning:") for log in missing_logs))
-        missing_diagnostics = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-ROOM-CREATION-MISSING"
-        ]
+        missing_diagnostics = diagnostics_for(diagnostics, "GM2GD-ROOM-CREATION-MISSING")
         self.assertEqual(len(missing_diagnostics), 1, missing_diagnostics)
         self.assertEqual(missing_diagnostics[0].source_path, missing_path)
         self.assertEqual(missing_diagnostics[0].resource, "r_missing_instance_code")

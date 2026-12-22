@@ -22,7 +22,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from src.conversion.json_values import JsonValue
+from src.conversion.json_values import JsonValue, named_object_reference
 
 # GameMaker's varType values for a Variable Definition.
 VAR_TYPE_REAL = 0
@@ -73,13 +73,6 @@ def _entry_value(value: JsonValue) -> str | None:
     return None
 
 
-def _reference_name(reference: JsonValue) -> str | None:
-    if isinstance(reference, dict):
-        name = reference.get("name")
-        return name if isinstance(name, str) and name else None
-    return None
-
-
 def parse_variable_definitions(entries: JsonValue) -> tuple[VariableDefinition, ...]:
     """Return an object's Variable Definitions in their .yy order."""
     if not isinstance(entries, list):
@@ -113,11 +106,11 @@ def parse_variable_overrides(entries: JsonValue) -> tuple[VariableOverride, ...]
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        name = _reference_name(entry.get("propertyId"))
+        name = named_object_reference(entry.get("propertyId"))
         value = _entry_value(entry.get("value"))
         if name is None or _IDENTIFIER_RE.match(name) is None or value is None:
             continue
-        overrides.append(VariableOverride(_reference_name(entry.get("objectId")), name, value))
+        overrides.append(VariableOverride(named_object_reference(entry.get("objectId")), name, value))
     return tuple(overrides)
 
 

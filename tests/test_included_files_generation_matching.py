@@ -13,7 +13,6 @@ if (PROJECT_ROOT := os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     sys.path.insert(0, PROJECT_ROOT)
 
 from src.conversion import included_files as included_files_module
-from src.conversion.conversion_outcome import ConversionCounts
 from src.conversion.included_file_registry import INCLUDED_FILE_REGISTRY_RELATIVE_PATH
 from src.conversion.included_files_parts import (
     file_publication as _included_file_publication,
@@ -25,6 +24,7 @@ from src.conversion.included_files_parts import (
     staging as _included_staging,
 )
 from tests import included_files_support as _included_support
+from tests.converter_test_support import assert_resource_counts
 
 
 class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedRootFixture):
@@ -59,16 +59,7 @@ class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedR
         replace.assert_not_called()
         self.assertEqual(self._pair_snapshot(), previous_pair)
         self.assertEqual(os.lstat(output_path).st_ino, previous_output_identity)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                completed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
         self._assert_no_transaction_debris()
 
     def test_64_mib_generation_has_bounded_initial_unchanged_and_changed_reads(
@@ -419,12 +410,7 @@ class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedR
             converter.convert_all()
 
         self.assertEqual(self._pair_snapshot(), previous_pair)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, failed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
         self._assert_no_transaction_debris()
 
     def test_source_directory_swap_with_same_inode_fails_closed(self) -> None:

@@ -17,20 +17,14 @@ from .constants import (
 )
 from .gml_function_dispatch import get_gml_function_descriptor
 from .instance_change_sites import instance_change_site_indices
-from .lexical_api import (
-    is_verbatim_string_start,
-    read_ordinary_string,
-    read_template_string,
-    read_verbatim_string,
-    sanitize_gdscript_identifier,
-    tokenize_gml_source,
-)
+from .lexical_api import sanitize_gdscript_identifier, tokenize_gml_source
 from .result_models import (
     GMLSourceDiagnostic,
     GMLSourceMap,
     GMLSourceMapEntry,
 )
 from .shared_models import GMLTranspileError, Token
+from .source_layout import source_views
 
 _IDENTIFIER_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
 _DECLARATION_RE = re.compile(r"\b(?:var|globalvar|static)\s+([^;\n]+)")
@@ -233,7 +227,8 @@ def render_gml_source_header(
 
 def analyze_gml_source_identifiers(source: str) -> tuple[GMLSourceDiagnostic, ...]:
     diagnostics: list[GMLSourceDiagnostic] = []
-    declarations = _declared_identifier_locations(source)
+    _, code_only, _ = source_views(source)
+    declarations = _declared_identifier_locations(code_only)
     for identifier, line, column in declarations:
         suggested_name = sanitize_gdscript_identifier(identifier)
         if suggested_name != identifier and identifier in GDSCRIPT_RESERVED_IDENTIFIERS:
@@ -253,7 +248,7 @@ def analyze_gml_source_identifiers(source: str) -> tuple[GMLSourceDiagnostic, ..
             )
 
     identifiers_by_folded_name: dict[str, dict[str, tuple[int, int]]] = {}
-    for identifier, line, column in _identifier_locations(source):
+    for identifier, line, column in _identifier_locations(code_only):
         if identifier in _GML_KEYWORDS:
             continue
         identifiers_by_folded_name.setdefault(identifier.casefold(), {}).setdefault(
@@ -311,10 +306,13 @@ def analyze_gml_instance_change_reads(
     of one is such a site too, and never continued when it is a function's.
     """
     names = frozenset(change_functions) | frozenset(change_macros)
-    tokens = _instance_change_tokens(source, names)
+    if "instance_change" not in source and not any(name in source for name in names):
+        return ()
+    comments_stripped, code_only, _ = source_views(source)
+    tokens = _instance_change_tokens(comments_stripped)
     if not tokens:
         return ()
-    free_names = _INSTANCE_FREE_NAMES | set(known_names) | _local_names(source)
+    free_names = _INSTANCE_FREE_NAMES | set(known_names) | _local_names(comments_stripped, code_only)
     diagnostics: list[GMLSourceDiagnostic] = []
     for ordinal, index in enumerate(instance_change_site_indices(tokens, names)):
         token = tokens[index]
@@ -374,10 +372,7 @@ def _instance_change_subject(
     return None
 
 
-def _instance_change_tokens(source: str, names: Collection[str] = ()) -> list[Token]:
-    if "instance_change" not in source and not any(name in source for name in names):
-        return []
-    comments_stripped = _source_lexical_views(source)[0]
+def _instance_change_tokens(comments_stripped: str) -> list[Token]:
     # Preprocessor lines (#macro, #region) are not statements; a #macro line
     # goes on with the next line when it ends with a backslash.
     lines: list[str] = []
@@ -393,9 +388,8 @@ def _instance_change_tokens(source: str, names: Collection[str] = ()) -> list[To
         return []
 
 
-def _local_names(source: str) -> set[str]:
-    names = {identifier for identifier, _line, _column in _declared_identifier_locations(source)}
-    comments_stripped = _source_lexical_views(source)[0]
+def _local_names(comments_stripped: str, code_only: str) -> set[str]:
+    names = {identifier for identifier, _line, _column in _declared_identifier_locations(code_only)}
     for line in comments_stripped.splitlines():
         macro = _MACRO_NAME_RE.match(line)
         if macro is not None:
@@ -514,79 +508,9 @@ def _starts_statement(tokens: list[Token], index: int) -> bool:
     return True
 
 
-def _blank_source_span(buffer: list[str], start: int, end: int) -> None:
-    for index in range(start, end):
-        if buffer[index] not in "\r\n":
-            buffer[index] = " "
-
-
-def _source_lexical_views(source: str) -> tuple[str, str, str]:
-    """Return comment-free, code-only, and string-free source views.
-
-    Every view preserves source length and line endings. This keeps source-map
-    locations exact while preventing comment markers or identifiers inside any
-    string literal from being interpreted as GML syntax.
-    """
-
-    comments_stripped = list(source)
-    code_only = list(source)
-    strings_masked = list(source)
-    index = 0
-    while index < len(source):
-        if is_verbatim_string_start(source, index):
-            literal = read_verbatim_string(source, index)
-            end = index + len(literal)
-            _blank_source_span(code_only, index, end)
-            _blank_source_span(strings_masked, index, end)
-            index = end
-            continue
-
-        if source.startswith('$"', index):
-            literal = read_template_string(source, index)
-            end = index + len(literal)
-            _blank_source_span(code_only, index, end)
-            _blank_source_span(strings_masked, index, end)
-            index = end
-            continue
-
-        char = source[index]
-        if char in ("'", '"'):
-            literal = read_ordinary_string(source, index)
-            end = index + len(literal)
-            _blank_source_span(code_only, index, end)
-            _blank_source_span(strings_masked, index, end)
-            index = end
-            continue
-
-        if source.startswith("//", index):
-            end = index + 2
-            while end < len(source) and source[end] not in "\r\n":
-                end += 1
-            _blank_source_span(comments_stripped, index, end)
-            _blank_source_span(code_only, index, end)
-            index = end
-            continue
-
-        if source.startswith("/*", index):
-            comment_end = source.find("*/", index + 2)
-            end = len(source) if comment_end == -1 else comment_end + 2
-            _blank_source_span(comments_stripped, index, end)
-            _blank_source_span(code_only, index, end)
-            index = end
-            continue
-
-        index += 1
-
-    return (
-        "".join(comments_stripped),
-        "".join(code_only),
-        "".join(strings_masked),
-    )
-
-
 def _significant_source_lines(source: str) -> tuple[_SourceLine, ...]:
     lines: list[_SourceLine] = []
-    comments_stripped, code_only, _strings_masked = _source_lexical_views(source)
+    comments_stripped, code_only, _strings_masked = source_views(source)
     for line_number, (clean_line, code_line) in enumerate(
         zip(comments_stripped.splitlines(), code_only.splitlines(), strict=True),
         start=1,
@@ -604,7 +528,7 @@ def _significant_source_lines(source: str) -> tuple[_SourceLine, ...]:
 
 def _source_comments(source: str) -> tuple[_SourceLine, ...]:
     comments: list[_SourceLine] = []
-    _comments_stripped, _code_only, source = _source_lexical_views(source)
+    _comments_stripped, _code_only, source = source_views(source)
     in_block_comment = False
     for line_number, line in enumerate(source.splitlines(), start=1):
         index = 0
@@ -640,43 +564,23 @@ def _source_comments(source: str) -> tuple[_SourceLine, ...]:
     return tuple(comments)
 
 
-def _declared_identifier_locations(source: str) -> tuple[tuple[str, int, int], ...]:
-    locations: list[tuple[str, int, int]] = []
-    _comments_stripped, source, _strings_masked = _source_lexical_views(source)
-    for line_number, line in enumerate(source.splitlines(), start=1):
+def _declarators(match: re.Match[str], group: int, line: int) -> Iterable[tuple[str, int, int]]:
+    for offset, segment in _top_level_comma_segments(match.group(group)):
+        stripped = segment.lstrip()
+        identifier = _IDENTIFIER_RE.match(stripped)
+        if identifier is not None:
+            column = match.start(group) + offset + len(segment) - len(stripped) + 1
+            yield identifier.group(), line, column
+
+
+def _declared_identifier_locations(code_only: str) -> Iterable[tuple[str, int, int]]:
+    for line_number, line in enumerate(code_only.splitlines(), start=1):
         for match in _DECLARATION_RE.finditer(line):
-            for offset, declaration in _top_level_comma_segments(match.group(1)):
-                stripped = declaration.lstrip()
-                identifier_match = _IDENTIFIER_RE.match(stripped)
-                if identifier_match is None:
-                    continue
-                leading_whitespace = len(declaration) - len(stripped)
-                locations.append(
-                    (
-                        identifier_match.group(0),
-                        line_number,
-                        match.start(1) + offset + leading_whitespace + 1,
-                    )
-                )
+            yield from _declarators(match, 1, line_number)
         for match in _FUNCTION_RE.finditer(line):
-            function_name = match.group(1)
-            if function_name:
-                locations.append((function_name, line_number, match.start(1) + 1))
-            params_start = match.start(2)
-            for offset, parameter in _top_level_comma_segments(match.group(2)):
-                stripped = parameter.lstrip()
-                identifier_match = _IDENTIFIER_RE.match(stripped)
-                if identifier_match is None:
-                    continue
-                leading_whitespace = len(parameter) - len(stripped)
-                locations.append(
-                    (
-                        identifier_match.group(0),
-                        line_number,
-                        params_start + offset + leading_whitespace + 1,
-                    )
-                )
-    return tuple(locations)
+            if name := match.group(1):
+                yield name, line_number, match.start(1) + 1
+            yield from _declarators(match, 2, line_number)
 
 
 def _top_level_comma_segments(text: str) -> tuple[tuple[int, str], ...]:
@@ -696,13 +600,10 @@ def _top_level_comma_segments(text: str) -> tuple[tuple[int, str], ...]:
     return tuple(segments)
 
 
-def _identifier_locations(source: str) -> tuple[tuple[str, int, int], ...]:
-    locations: list[tuple[str, int, int]] = []
-    _comments_stripped, source, _strings_masked = _source_lexical_views(source)
-    for line_number, line in enumerate(source.splitlines(), start=1):
+def _identifier_locations(code_only: str) -> Iterable[tuple[str, int, int]]:
+    for line_number, line in enumerate(code_only.splitlines(), start=1):
         for match in _IDENTIFIER_RE.finditer(line):
-            locations.append((match.group(0), line_number, match.start() + 1))
-    return tuple(locations)
+            yield match.group(), line_number, match.start() + 1
 
 
 def _case_collision_suggestion(name: str, names: list[str]) -> str:

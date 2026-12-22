@@ -30,6 +30,11 @@ class TestAnchoredArtifacts(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.temp_dir)
 
+    def _open_transaction(self) -> ByteArtifactTransaction:
+        return ByteArtifactTransaction.open(
+            str(self.root), "gm2godot", create=False, description="test artifact directory"
+        )
+
     def assertArtifactModeEqual(self, actual: int, expected: int) -> None:
         if os.name == "nt":
             self.assertEqual(
@@ -42,12 +47,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
     def test_capture_binding_does_not_create_missing_directory(self) -> None:
         self.artifact_directory.rmdir()
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             self.assertFalse(transaction.available)
             transaction.verify_directory()
 
@@ -58,12 +58,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         target.write_bytes(b"old\n")
         parked = self.root / "gm2godot.parked"
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             if transaction.strategy != "posix_dir_fd":
                 self.skipTest("descriptor-relative POSIX operations are unavailable")
             staged = transaction.stage_bytes(
@@ -94,12 +89,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
     def test_posix_cleanup_uses_binding_not_replacement_temp_name(self) -> None:
         parked = self.root / "gm2godot.parked"
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             if transaction.strategy != "posix_dir_fd":
                 self.skipTest("descriptor-relative POSIX operations are unavailable")
             staged = transaction.stage_bytes(
@@ -186,12 +176,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             "src.conversion.anchored_artifacts._descriptor_relative_supported",
             return_value=False,
         ):
-            with ByteArtifactTransaction.open(
-                str(self.root),
-                "gm2godot",
-                create=False,
-                description="test artifact directory",
-            ) as transaction:
+            with self._open_transaction() as transaction:
                 self.assertEqual(transaction.strategy, expected_strategy)
                 staged = transaction.stage_bytes(
                     "report.json",
@@ -204,12 +189,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
                 self.assertIsNone(transaction.unlink_staged(staged))
 
     def test_leaf_validation_rejects_escape_and_windows_ads_names(self) -> None:
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             invalid_names = ("", ".", "..", "../escape", "a/b", "a\\b", "x\x00y")
             for name in invalid_names:
                 with self.subTest(name=name), self.assertRaises(ValueError):
@@ -235,12 +215,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         staged_path: Path | None = None
         mode_changed = False
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             real_stat = transaction.directory.stat
 
             def change_mode_before_first_stage_stat(name: str) -> os.stat_result:
@@ -289,12 +264,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         staged_path: Path | None = None
         linked = False
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             real_stat = transaction.directory.stat
 
             def link_before_first_stage_stat(name: str) -> os.stat_result:
@@ -353,12 +323,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         target.chmod(0o444)
 
         try:
-            with ByteArtifactTransaction.open(
-                str(self.root),
-                "gm2godot",
-                create=False,
-                description="test artifact directory",
-            ) as transaction:
+            with self._open_transaction() as transaction:
                 with (
                     patch(
                         "src.conversion.anchored_artifacts._is_windows_platform",
@@ -403,12 +368,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             linked = True
 
         try:
-            with ByteArtifactTransaction.open(
-                str(self.root),
-                "gm2godot",
-                create=False,
-                description="test artifact directory",
-            ) as transaction:
+            with self._open_transaction() as transaction:
                 with (
                     patch(
                         "src.conversion.anchored_artifacts._is_windows_platform",
@@ -468,12 +428,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             alias_mode_at_hook = stat.S_IMODE(alias.stat().st_mode)
 
         try:
-            with ByteArtifactTransaction.open(
-                str(self.root),
-                "gm2godot",
-                create=False,
-                description="test artifact directory",
-            ) as transaction:
+            with self._open_transaction() as transaction:
                 with (
                     patch(
                         "src.conversion.anchored_artifacts._is_windows_platform",
@@ -517,12 +472,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         linked = False
 
         try:
-            with ByteArtifactTransaction.open(
-                str(self.root),
-                "gm2godot",
-                create=False,
-                description="test artifact directory",
-            ) as transaction:
+            with self._open_transaction() as transaction:
                 real_chmod = transaction.directory.chmod_exact
 
                 def link_after_stage_chmod(
@@ -578,12 +528,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         failed_after_preparation = False
 
         try:
-            with ByteArtifactTransaction.open(
-                str(self.root),
-                "gm2godot",
-                create=False,
-                description="test artifact directory",
-            ) as transaction:
+            with self._open_transaction() as transaction:
                 real_prepare = cast(
                     Callable[[str, Any], None],
                     getattr(transaction, "_prepare_replace_target_mode"),
@@ -695,12 +640,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
                     supported_fd.add(initial_provider)
 
                 try:
-                    with ByteArtifactTransaction.open(
-                        str(self.root),
-                        "gm2godot",
-                        create=False,
-                        description="test artifact directory",
-                    ) as transaction:
+                    with self._open_transaction() as transaction:
                         with (
                             patch.object(
                                 anchored_artifacts_module.os,
@@ -805,12 +745,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             real_fchmod(descriptor, mode)
 
         try:
-            with ByteArtifactTransaction.open(
-                str(self.root),
-                "gm2godot",
-                create=False,
-                description="test artifact directory",
-            ) as transaction:
+            with self._open_transaction() as transaction:
                 with (
                     patch(
                         "src.conversion.anchored_artifacts._is_windows_platform",
@@ -868,12 +803,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             real_chmod(path, mode, *args, **kwargs)
 
         try:
-            with ByteArtifactTransaction.open(
-                str(self.root),
-                "gm2godot",
-                create=False,
-                description="test artifact directory",
-            ) as transaction:
+            with self._open_transaction() as transaction:
                 with (
                     patch(
                         "src.conversion.anchored_artifacts._is_windows_platform",
@@ -931,12 +861,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
                 changed = True
 
         try:
-            with ByteArtifactTransaction.open(
-                str(self.root),
-                "gm2godot",
-                create=False,
-                description="test artifact directory",
-            ) as transaction:
+            with self._open_transaction() as transaction:
                 with (
                     patch(
                         "src.conversion.anchored_artifacts._is_windows_platform",
@@ -990,12 +915,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
                 changed = True
 
         try:
-            with ByteArtifactTransaction.open(
-                str(self.root),
-                "gm2godot",
-                create=False,
-                description="test artifact directory",
-            ) as transaction:
+            with self._open_transaction() as transaction:
                 with (
                     patch(
                         "src.conversion.anchored_artifacts._is_windows_platform",
@@ -1032,12 +952,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         linked = False
 
         try:
-            with ByteArtifactTransaction.open(
-                str(self.root),
-                "gm2godot",
-                create=False,
-                description="test artifact directory",
-            ) as transaction:
+            with self._open_transaction() as transaction:
                 real_prepare = cast(
                     Callable[[str, Any], None],
                     getattr(transaction, "_prepare_replace_target_mode"),
@@ -1087,12 +1002,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         externally_changed = False
 
         try:
-            with ByteArtifactTransaction.open(
-                str(self.root),
-                "gm2godot",
-                create=False,
-                description="test artifact directory",
-            ) as transaction:
+            with self._open_transaction() as transaction:
                 real_prepare = cast(
                     Callable[[str, Any], None],
                     getattr(transaction, "_prepare_replace_target_mode"),
@@ -1147,12 +1057,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             self._overwrite_same_inode(alias, b"EXT\n")
             changed = True
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._file_fingerprint",
@@ -1187,12 +1092,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         second.write_bytes(b"second old\n")
         second.chmod(0o600)
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshots = transaction.capture_snapshots(("first.json", "second.json"))
             receipts = transaction.publish_specs(
                 (
@@ -1230,12 +1130,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             if phase == "before_commit_second.json_durability":
                 raise OSError("injected ordered publication failure")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",
@@ -1275,12 +1170,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             second.write_bytes(b"second external\n")
             changed_later_target = True
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",
@@ -1339,12 +1229,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             tampered_backup = candidates[0]
             self._overwrite_same_inode(tampered_backup, b"BAD\n")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._file_fingerprint",
@@ -1400,12 +1285,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             replaced_backup = candidates[0]
             os.replace(replacement, replaced_backup)
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",
@@ -1465,12 +1345,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
                 assert first_backup is not None
                 self._overwrite_same_inode(first_backup, b"BAD\n")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._file_fingerprint",
@@ -1519,12 +1394,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             self._overwrite_same_inode(target, b"EXT\n")
             changed = True
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._file_fingerprint",
@@ -1568,12 +1438,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             changed_stage = candidates[0]
             self._overwrite_same_inode(changed_stage, b"BAD\n")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._file_fingerprint",
@@ -1605,12 +1470,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         original_identity = (target.stat().st_dev, target.stat().st_ino)
         changed = False
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             windows_tombstone = transaction.strategy == "windows_handle"
 
             def change_target_at_unlink(
@@ -1660,12 +1520,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         target = self.artifact_directory / "report.json"
         target.write_bytes(b"old\n")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshot = transaction.capture_snapshot("report.json")
             receipt = transaction.publish_specs(
                 (ArtifactSpec("report.json", b"new\n"),)
@@ -1738,12 +1593,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             if name == "second.json":
                 raise OSError("injected second rollback failure")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",
@@ -1808,12 +1658,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
                 self._overwrite_same_inode(target, b"EXT\n")
                 changed = True
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._file_fingerprint",
@@ -1859,12 +1704,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         target.write_bytes(b"old\n")
         target.chmod(0o640)
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshot = transaction.capture_snapshot("report.json")
             receipt = transaction.publish_specs(
                 (ArtifactSpec("report.json", b"new\n"),)
@@ -1909,12 +1749,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         target = self.artifact_directory / "report.json"
         target.write_bytes(b"old\n")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshot = transaction.capture_snapshot("report.json")
             receipt = transaction.publish_specs(
                 (ArtifactSpec("report.json", b"new\n"),)
@@ -1935,12 +1770,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         target = self.artifact_directory / "report.json"
         target.write_bytes(b"old\n")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshot = transaction.capture_snapshot("report.json")
             receipt = transaction.publish_specs(
                 (ArtifactSpec("report.json", b"new\n"),)
@@ -1981,12 +1811,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         target = self.artifact_directory / "report.json"
         target.write_bytes(b"old\n")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshot = transaction.capture_snapshot("report.json")
             receipt = transaction.publish_specs(
                 (ArtifactSpec("report.json", b"new\n"),)
@@ -2031,12 +1856,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         first.write_bytes(b"first old\n")
         second.write_bytes(b"second old\n")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshots = transaction.capture_snapshots(("first.json", "second.json"))
             receipts = transaction.publish_specs(
                 (
@@ -2083,12 +1903,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         first.write_bytes(b"first old\n")
         second.write_bytes(b"second old\n")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshots = transaction.capture_snapshots(("first.json", "second.json"))
             receipts = transaction.publish_specs(
                 (
@@ -2158,12 +1973,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         target = self.artifact_directory / "report.json"
         target.write_bytes(b"old\n")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshot = transaction.capture_snapshot("report.json")
             receipt = transaction.publish_specs(
                 (ArtifactSpec("report.json", b"new\n"),)
@@ -2258,12 +2068,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             if rolling_back and phase == "before_commit" and name is not None:
                 rollback_attempts.append(name)
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",
@@ -2312,12 +2117,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             if name == "second.json":
                 raise rollback_error
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",
@@ -2374,12 +2174,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
                 raise first_signal
             raise second_signal
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",
@@ -2420,12 +2215,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         first.write_bytes(b"first old\n")
         second.write_bytes(b"second old\n")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshots = transaction.capture_snapshots(("first.json", "second.json"))
             receipts = transaction.publish_specs(
                 (
@@ -2488,12 +2278,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         first.write_bytes(b"first old\n")
         second.write_bytes(b"second old\n")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshots = transaction.capture_snapshots(("first.json", "second.json"))
             receipts = transaction.publish_specs(
                 (
@@ -2567,12 +2352,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             signal_injected = True
             raise completion_signal
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",
@@ -2599,12 +2379,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         completion_signal = KeyboardInterrupt("injected completed unlink interrupt")
         signal_injected = False
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             windows_tombstone = transaction.strategy == "windows_handle"
 
             def interrupt_after_completed_unlink(
@@ -2646,12 +2421,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         phases: list[str] = []
         signal_injected = False
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             staged = transaction.stage_bytes(
                 "report.json",
                 b"stage\n",
@@ -2707,12 +2477,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
                 phases: list[str] = []
                 unlink_attempts: list[str] = []
 
-                with ByteArtifactTransaction.open(
-                    str(self.root),
-                    "gm2godot",
-                    create=False,
-                    description="test artifact directory",
-                ) as transaction:
+                with self._open_transaction() as transaction:
                     interrupted = transaction.stage_bytes(
                         "first.json",
                         b"first stage\n",
@@ -2795,12 +2560,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         phases: list[str] = []
         unlink_attempts: list[str] = []
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             first = transaction.stage_bytes(
                 "first.json",
                 b"first stage\n",
@@ -2887,12 +2647,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         cleanup_signal = SystemExit(151)
         phases: list[str] = []
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             staged = transaction.stage_bytes(
                 "report.json",
                 b"stage\n",
@@ -2964,12 +2719,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
                 durability_error_injected = True
                 raise durability_error
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",
@@ -3007,12 +2757,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         durability_error_injected = False
         forward_error_injected = False
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshots = transaction.capture_snapshots(("report.json",))
             receipts = transaction.publish_specs((ArtifactSpec("report.json", b"new\n"),))
             receipt = receipts[0]
@@ -3087,12 +2832,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             if recovery_unlink_attempts == 1:
                 raise cleanup_error
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",
@@ -3126,12 +2866,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         recovery_unlink_attempts = 0
         forward_error_injected = False
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshots = transaction.capture_snapshots(("report.json",))
             receipts = transaction.publish_specs((ArtifactSpec("report.json", b"new\n"),))
             receipt = receipts[0]
@@ -3179,12 +2914,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         original_signal = KeyboardInterrupt("injected completed replacement interrupt")
         probe_signal = SystemExit(157)
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             staged = transaction.stage_bytes(
                 "replace.json",
                 b"new\n",
@@ -3230,12 +2960,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         original_signal = SystemExit(163)
         probe_signal = KeyboardInterrupt("injected displacement probe interrupt")
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshot = transaction.capture_snapshot("displace.json")
             assert snapshot.content is not None
             assert snapshot.mode is not None
@@ -3297,12 +3022,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         original_signal = KeyboardInterrupt("injected completed public unlink")
         probe_signal = SystemExit(167)
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshot = transaction.capture_snapshot("unlink.json")
             assert snapshot.content is not None
             assert snapshot.mode is not None
@@ -3358,12 +3078,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         replace_attempts = 0
         probe_attempts = 0
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             original_replace = transaction.directory.replace
 
             def replace_then_raise(*args: Any, **kwargs: Any) -> BaseException | None:
@@ -3424,12 +3139,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         replace_attempts = 0
         probe_attempts = 0
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshots = transaction.capture_snapshots(("persistent-pre-restore.json",))
             receipts = transaction.publish_specs((ArtifactSpec("persistent-pre-restore.json", b"new\n"),))
             receipt = receipts[0]
@@ -3513,12 +3223,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         replace_attempts = 0
         probe_attempts = 0
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshots = transaction.capture_snapshots(("persistent-restore.json",))
             receipts = transaction.publish_specs((ArtifactSpec("persistent-restore.json", b"new\n"),))
             receipt = receipts[0]
@@ -3583,12 +3288,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         replace_attempts = 0
         probe_attempts = 0
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             directory_before = self._directory_snapshot(self.artifact_directory)
             original_stage_bytes = transaction.stage_bytes
 
@@ -3686,12 +3386,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         replace_attempts = 0
         probe_attempts = 0
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             original_stage_bytes = transaction.stage_bytes
             original_replace = transaction.directory.replace
             original_resolver = cast(
@@ -3816,12 +3511,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         public_unlink_completed = False
         probe_injected = False
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             original_unlink = transaction.directory.unlink
             original_lexists = transaction.directory.lexists
 
@@ -3902,12 +3592,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             retained_backup = self.artifact_directory / name
             raise cleanup_error
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",
@@ -3992,12 +3677,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         cleanup_error = OSError("injected restore receipt cleanup failure")
         retained_backup: Path | None = None
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             snapshot = transaction.capture_snapshot("report.json")
             receipt = transaction.publish_specs(
                 (ArtifactSpec("report.json", b"new\n"),)
@@ -4121,12 +3801,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             collision = candidates[0]
             os.replace(replacement, collision)
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",
@@ -4179,12 +3854,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
                 cleanup_injected = True
                 raise cleanup_signal
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",
@@ -4227,12 +3897,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
                 cleanup_injected = True
                 raise cleanup_error
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",
@@ -4256,12 +3921,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         parked_directory = self.root / "gm2godot.parked"
         parked_root = self.temp_dir / "project.parked"
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ):
+        with self._open_transaction():
             with self.assertRaises(OSError):
                 os.rename(self.artifact_directory, parked_directory)
             with self.assertRaises(OSError):
@@ -4322,12 +3982,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(OSError, "changed"),
             ):
-                ByteArtifactTransaction.open(
-                    str(self.root),
-                    "gm2godot",
-                    create=False,
-                    description="test artifact directory",
-                )
+                self._open_transaction()
             self.assertTrue(swapped)
             self.assertEqual(sentinel.read_bytes(), b"outside\n")
             self.assertEqual(list(parked.iterdir()), [])
@@ -4412,12 +4067,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
                 attributes_seen[-1] & reparse_attribute
             )
             with self.assertRaisesRegex(OSError, "redirected"):
-                ByteArtifactTransaction.open(
-                    str(self.root),
-                    "gm2godot",
-                    create=False,
-                    description="test artifact directory",
-                )
+                self._open_transaction()
             self.assertEqual(sentinel.read_bytes(), b"outside\n")
         finally:
             os.rmdir(self.artifact_directory)
@@ -4450,12 +4100,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             def __getattr__(self, name: str) -> Any:
                 return getattr(self.wrapped, name)
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             self.assertEqual(transaction.strategy, "windows_handle")
             transaction.directory.windows_api = RecordingWindowsApi(
                 transaction.directory.windows_api
@@ -4501,12 +4146,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         os.link(target, alias)
         target.chmod(0o444)
         try:
-            with ByteArtifactTransaction.open(
-                str(self.root),
-                "gm2godot",
-                create=False,
-                description="test artifact directory",
-            ) as transaction:
+            with self._open_transaction() as transaction:
                 with self.assertRaisesRegex(
                     OSError,
                     "read-only multiply-linked artifact",
@@ -4534,12 +4174,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
         target.write_bytes(b"old\n")
         target.chmod(0o444)
         try:
-            with ByteArtifactTransaction.open(
-                str(self.root),
-                "gm2godot",
-                create=False,
-                description="test artifact directory",
-            ) as transaction:
+            with self._open_transaction() as transaction:
                 snapshot = transaction.capture_snapshot("report.json")
                 receipt = transaction.publish_specs(
                     (ArtifactSpec("report.json", b"new\n"),)
@@ -4615,12 +4250,7 @@ class TestAnchoredArtifacts(unittest.TestCase):
             error_injected = True
             raise hook_error
 
-        with ByteArtifactTransaction.open(
-            str(self.root),
-            "gm2godot",
-            create=False,
-            description="test artifact directory",
-        ) as transaction:
+        with self._open_transaction() as transaction:
             with (
                 patch(
                     "src.conversion.anchored_artifacts._before_anchored_artifact_phase",

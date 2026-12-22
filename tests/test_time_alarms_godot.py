@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -17,13 +15,12 @@ from tests.gamemaker_project_support import (
     GameMakerRoom,
     InstanceLayer,
     RoomInstance,
-    add_probe_autoload,
-    convert_gamemaker_project,
-    run_converted_project,
-    write_gamemaker_project,
+    run_project_probe,
 )
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
+    require_smoke_godot,
+    run_logged_scene,
+    smoke_scene_text,
     write_fixture_text as _write_text,
 )
 
@@ -181,9 +178,7 @@ func _process(_delta):
 
 class TestTimeAlarmsGodotSmoke(unittest.TestCase):
     def test_alarm_countdown_and_time_source_scheduler(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         smoke_script = textwrap.dedent(
             """\
@@ -446,16 +441,7 @@ class TestTimeAlarmsGodotSmoke(unittest.TestCase):
             """
         )
 
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node2D"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node2D")
 
         with tempfile.TemporaryDirectory() as tmpdir:
             project_dir = Path(tmpdir)
@@ -467,27 +453,7 @@ class TestTimeAlarmsGodotSmoke(unittest.TestCase):
             _write_text(project_dir / "smoke.gd", smoke_script)
             _write_text(project_dir / "smoke.tscn", smoke_scene)
 
-            godot_env = dict(os.environ)
-            godot_env["HOME"] = str(project_dir)
-            result = subprocess.run(
-                [
-                    godot_binary,
-                    "--headless",
-                    "--log-file",
-                    str(project_dir / "godot.log"),
-                    "--path",
-                    str(project_dir),
-                    "--scene",
-                    "res://smoke.tscn",
-                    "--quit-after",
-                    "10",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-                env=godot_env,
-            )
+            result = run_logged_scene(godot_binary, project_dir)
             output = result.stdout + result.stderr
 
         self.assertEqual(result.returncode, 0, output)
@@ -504,17 +470,7 @@ class TestConvertedTimeSourcesGodot(unittest.TestCase):
         self.assertEqual(self._run_trace(_RESTART_PROJECT), ["create 1", "create 2", "time source kept"])
 
     def _run_trace(self, project: GameMakerProject) -> list[str]:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            write_gamemaker_project(root / "gamemaker", project)
-            convert_gamemaker_project(root / "gamemaker", root / "godot")
-            add_probe_autoload(root / "godot", _PROBE)
-            result = run_converted_project(godot_binary, root / "godot")
-            output = result.stdout + result.stderr
-        self.assertEqual(result.returncode, 0, output)
+        output = run_project_probe(self, project, _PROBE)
         self.assertNotIn("ERROR:", output)
         trace_lines = [line for line in output.splitlines() if line.startswith("TIME_SOURCE_TRACE ")]
         self.assertEqual(len(trace_lines), 1, output)

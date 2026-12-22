@@ -12,17 +12,17 @@ from src.conversion.runtime_managers import (
     write_runtime_managers,
 )
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
-    run_headless_scene,
+    checked_smoke_script,
+    require_smoke_godot,
+    run_smoke_scene,
+    smoke_scene_text,
     write_fixture_text as _write_text,
 )
 
 
 class TestRuntimeManagersGodotSmoke(unittest.TestCase):
     def test_runtime_shutdown_releases_methods_nested_in_cyclic_containers(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         helper_script = textwrap.dedent(
             """\
@@ -64,16 +64,7 @@ class TestRuntimeManagersGodotSmoke(unittest.TestCase):
             \tget_tree().quit(0)
             """
         )
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node")
 
         with tempfile.TemporaryDirectory() as godot_tmp:
             project_dir = Path(godot_tmp)
@@ -118,9 +109,7 @@ class TestRuntimeManagersGodotSmoke(unittest.TestCase):
         self.assertNotIn("mutex lock", result.stdout.lower())
 
     def test_generated_runtime_managers_autoload_in_order(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         smoke_script = textwrap.dedent(
             """\
@@ -169,16 +158,7 @@ class TestRuntimeManagersGodotSmoke(unittest.TestCase):
             """
         )
 
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node")
 
         with tempfile.TemporaryDirectory() as godot_tmp:
             project_dir = Path(godot_tmp)
@@ -187,33 +167,17 @@ class TestRuntimeManagersGodotSmoke(unittest.TestCase):
             _write_text(project_dir / "smoke.gd", smoke_script)
             _write_text(project_dir / "smoke.tscn", smoke_scene)
 
-            try:
-                result = run_headless_scene(godot_binary, project_dir, 'smoke.tscn', timeout=30)
-            except subprocess.TimeoutExpired as exc:
-                output = exc.output.decode("utf-8", errors="replace") if isinstance(exc.output, bytes) else str(exc.output or "")
-                self.fail("Godot runtime-manager smoke timed out\n" + output)
+            result = run_smoke_scene(self, godot_binary, project_dir, "runtime-manager")
 
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("RUNTIME_MANAGERS_SMOKE_OK", result.stdout)
 
     def test_dynamic_asset_registry_updates_and_releases_runtime_assets(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
-        smoke_script = textwrap.dedent(
+        smoke_script = checked_smoke_script(
+            "Node",
             """\
-            extends Node
-
-            const GMRuntime = preload("res://gm2godot/gml_runtime.gd")
-
-            func _check(condition, message):
-            \tif not condition:
-            \t\tpush_error(str(message))
-            \t\tget_tree().quit(1)
-            \t\treturn false
-            \treturn true
-
             func _ready():
             \tvar asset_id = GMRuntime.gml_asset_register_dynamic("spr_runtime", "sprite", "res://runtime/spr_runtime.png", ["runtime", "generated"])
             \tif not _check(asset_id >= GMRuntime.GML_DYNAMIC_ASSET_ID_START, "dynamic asset id range mismatch"):
@@ -239,16 +203,7 @@ class TestRuntimeManagersGodotSmoke(unittest.TestCase):
             """
         )
 
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node")
 
         with tempfile.TemporaryDirectory() as godot_tmp:
             project_dir = Path(godot_tmp)
@@ -257,11 +212,7 @@ class TestRuntimeManagersGodotSmoke(unittest.TestCase):
             _write_text(project_dir / "smoke.gd", smoke_script)
             _write_text(project_dir / "smoke.tscn", smoke_scene)
 
-            try:
-                result = run_headless_scene(godot_binary, project_dir, 'smoke.tscn', timeout=30)
-            except subprocess.TimeoutExpired as exc:
-                output = exc.output.decode("utf-8", errors="replace") if isinstance(exc.output, bytes) else str(exc.output or "")
-                self.fail("Godot dynamic-asset smoke timed out\n" + output)
+            result = run_smoke_scene(self, godot_binary, project_dir, "dynamic-asset")
 
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("DYNAMIC_ASSET_REGISTRY_SMOKE_OK", result.stdout)

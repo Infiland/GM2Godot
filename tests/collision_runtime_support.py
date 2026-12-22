@@ -7,7 +7,6 @@ registry, then run a GDScript smoke scene from tests/fixtures/collision_runtime.
 """
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -24,17 +23,12 @@ from src.conversion.script_generator import (
     SpriteRuntimeConfig,
     generate_script_content,
 )
-from tests.godot_test_support import write_fixture_text
+from tests.godot_test_support import run_logged_scene, smoke_scene_text, write_fixture_text
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "collision_runtime"
 SMOKE_TIMEOUT_SECONDS = 90
 
-_SMOKE_SCENE = (
-    "[gd_scene load_steps=2 format=3]\n\n"
-    '[ext_resource type="Script" path="res://smoke.gd" id="1"]\n\n'
-    '[node name="Smoke" type="Node2D"]\n'
-    'script = ExtResource("1")\n'
-)
+_SMOKE_SCENE = smoke_scene_text("Node2D", script_id="1")
 
 
 @dataclass(frozen=True)
@@ -247,24 +241,4 @@ def write_smoke_files(
 
 
 def run_smoke_scene(godot_binary: str, project_dir: Path) -> subprocess.CompletedProcess[str]:
-    environment = dict(os.environ)
-    environment["HOME"] = str(project_dir)
-    return subprocess.run(
-        [
-            godot_binary,
-            "--headless",
-            "--log-file",
-            str(project_dir / "godot.log"),
-            "--path",
-            str(project_dir),
-            "--scene",
-            "res://smoke.tscn",
-            "--quit-after",
-            "30",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=SMOKE_TIMEOUT_SECONDS,
-        check=False,
-        env=environment,
-    )
+    return run_logged_scene(godot_binary, project_dir, quit_after=30, timeout=SMOKE_TIMEOUT_SECONDS)

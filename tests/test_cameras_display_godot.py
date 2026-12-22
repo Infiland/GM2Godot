@@ -7,9 +7,7 @@ and whose room scenes carry the converter's room and view metadata.
 from __future__ import annotations
 
 import json
-import os
 import re
-import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -20,7 +18,8 @@ from src.conversion.json_values import JsonArray, JsonObject, JsonValue
 from src.conversion.room_display import room_view_entries
 from src.conversion.rooms import render_room_runtime_script
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
+    require_smoke_godot,
+    run_logged_scene,
     write_fixture_text as _write_text,
 )
 
@@ -497,9 +496,7 @@ func _run():
 
 class TestCamerasDisplayGodotSmoke(unittest.TestCase):
     def _run_project(self, files: dict[str, str], main_scene: str, marker: str) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         with tempfile.TemporaryDirectory() as tmpdir:
             project_dir = Path(tmpdir)
@@ -507,27 +504,7 @@ class TestCamerasDisplayGodotSmoke(unittest.TestCase):
             for relative_path, content in files.items():
                 _write_text(project_dir / relative_path, content)
 
-            godot_env = dict(os.environ)
-            godot_env["HOME"] = str(project_dir)
-            result = subprocess.run(
-                [
-                    godot_binary,
-                    "--headless",
-                    "--log-file",
-                    str(project_dir / "godot.log"),
-                    "--path",
-                    str(project_dir),
-                    "--scene",
-                    main_scene,
-                    "--quit-after",
-                    "120",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
-                env=godot_env,
-            )
+            result = run_logged_scene(godot_binary, project_dir, scene=main_scene, quit_after=120, timeout=60)
             output = result.stdout + result.stderr
 
         self.assertEqual(result.returncode, 0, output)

@@ -21,6 +21,7 @@ from src.conversion.events.base import EventMapping
 from src.conversion.gamemaker_json import GameMakerJsonDocument, decode_gamemaker_json
 from src.conversion.json_values import JsonObject, JsonValue
 from src.conversion.objects import ObjectConverter, ObjectProcessResult
+from tests.converter_test_support import ProjectDirectoryCase, assert_resource_counts, diagnostics_for
 
 
 def _sprite_reference(sprite_name: str | None) -> str:
@@ -140,13 +141,11 @@ _CONSTRUCTS_WITH_OWN_SPRITE = (
 )
 
 
-class TestObjectConverterBasic(unittest.TestCase):
+class TestObjectConverterBasic(ProjectDirectoryCase):
     """Test ObjectConverter with a minimal fake GameMaker project."""
 
     def setUp(self):
-        self.gm_dir: str = tempfile.mkdtemp()
-        self.godot_dir: str = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         # Create an object with a sprite reference
         obj_dir = os.path.join(self.gm_dir, "objects", "o_player")
@@ -165,10 +164,6 @@ class TestObjectConverterBasic(unittest.TestCase):
         # Create the fake converted sprite scene for o_player's sprite
         _create_fake_sprite_scene(self.godot_dir, "s_player")
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self, macro_configuration: str | None = None) -> ObjectConverter:
         return ObjectConverter(
             self.gm_dir, self.godot_dir,
@@ -186,16 +181,7 @@ class TestObjectConverterBasic(unittest.TestCase):
         self.assertIsNone(result)
         self.assertTrue(os.path.isdir(godot_obj_dir),
                         "Expected objects/o_player directory in Godot project")
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=2,
-                completed=2,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=2)
 
     def test_failed_object_does_not_hide_safe_sibling_completion(self):
         converter = self._make_converter()
@@ -217,17 +203,7 @@ class TestObjectConverterBasic(unittest.TestCase):
         with patch.object(converter, "_process_object", side_effect=process_object):
             converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=2,
-                completed=1,
-                failed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=1, failed=1)
 
     def test_cancellation_leaves_objects_for_inherited_finalization(self):
         running = threading.Event()
@@ -285,17 +261,7 @@ class TestObjectConverterBasic(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "object worker failed"):
                 converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=2,
-                completed=1,
-                failed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=1, failed=1)
 
     def test_generates_tscn_file(self):
         converter = self._make_converter()
@@ -351,26 +317,12 @@ class TestObjectConverterBasic(unittest.TestCase):
         self.assertIn("script = ExtResource", root)
 
 
-class TestObjectConverterEmpty(unittest.TestCase):
+class TestObjectConverterEmpty(ProjectDirectoryCase):
     """Edge cases: missing objects dir and missing sprites."""
-
-    def setUp(self):
-        self.gm_dir: str = tempfile.mkdtemp()
-        self.godot_dir: str = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def test_empty_objects_no_crash(self):
         """No objects directory at all should log an error and not crash."""
-        converter = ObjectConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(ObjectConverter)
         converter.convert_all()  # should not raise
 
         self.assertTrue(len(self.logs) > 0,
@@ -384,12 +336,7 @@ class TestObjectConverterEmpty(unittest.TestCase):
         with open(os.path.join(obj_dir, "o_broken.yy"), "w") as f:
             f.write(yy_content)
 
-        converter = ObjectConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(ObjectConverter)
         converter.convert_all()  # should not raise
 
         # Scene should still be created, but without sprite reference
@@ -405,22 +352,12 @@ class TestObjectConverterEmpty(unittest.TestCase):
         self.assertIn('type="Script"', content)
 
 
-class TestParseObjectYY(unittest.TestCase):
+class TestParseObjectYY(ProjectDirectoryCase):
     """Test _parse_object_yy directly."""
 
     def setUp(self):
-        self.gm_dir: str = tempfile.mkdtemp()
-        self.godot_dir: str = tempfile.mkdtemp()
-        self.converter = ObjectConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: None,
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
+        super().setUp()
+        self.converter = self.make_converter(ObjectConverter, log_callback=lambda msg: None)
 
     def _write_object_yy(self, object_name: str, content: str) -> None:
         obj_dir = os.path.join(self.gm_dir, "objects", object_name)
@@ -475,13 +412,11 @@ class TestParseObjectYY(unittest.TestCase):
         self.assertEqual(result["sprite_name"], "s_tc")
 
 
-class TestObjectConverterYYPFiltering(unittest.TestCase):
+class TestObjectConverterYYPFiltering(ProjectDirectoryCase):
     """Test that objects are filtered against the .yyp project file."""
 
     def setUp(self):
-        self.gm_dir: str = tempfile.mkdtemp()
-        self.godot_dir: str = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         # Create two objects on disk
         for name in ["o_listed", "o_unlisted"]:
@@ -501,10 +436,6 @@ class TestObjectConverterYYPFiltering(unittest.TestCase):
         )
         with open(os.path.join(self.gm_dir, "Test.yyp"), "w") as f:
             f.write(yyp_content)
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _write_yyp_resources(self, resources: list[JsonObject]) -> None:
         with open(
@@ -532,12 +463,7 @@ class TestObjectConverterYYPFiltering(unittest.TestCase):
         }
 
     def test_only_listed_objects_converted(self):
-        converter = ObjectConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(ObjectConverter)
         converter.convert_all()
 
         listed_path = os.path.join(self.godot_dir, "objects", "o_listed", "o_listed.tscn")
@@ -600,28 +526,13 @@ class TestObjectConverterYYPFiltering(unittest.TestCase):
             ]
         )
         diagnostics = DiagnosticCollector()
-        converter = ObjectConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda message: self.logs.append(str(message)),
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            diagnostics=diagnostics,
+        converter = self.make_converter(
+            ObjectConverter, log_callback=lambda message: self.logs.append(str(message)), diagnostics=diagnostics,
         )
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=1,
-                completed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=1, completed=1, skipped=1)
         self.assertTrue(
             os.path.isfile(
                 os.path.join(
@@ -638,11 +549,7 @@ class TestObjectConverterYYPFiltering(unittest.TestCase):
         self.assertFalse(
             os.path.exists(os.path.join(self.godot_dir, "objects", "o_unlisted"))
         )
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-OBJECT-SOURCE-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-OBJECT-SOURCE-UNAVAILABLE")
         self.assertEqual(len(unavailable), 1)
         self.assertEqual(unavailable[0].resource, "o_missing")
         self.assertEqual(unavailable[0].source_path, "Test.yyp")
@@ -670,23 +577,13 @@ class TestObjectConverterYYPFiltering(unittest.TestCase):
             ]
         )
         diagnostics = DiagnosticCollector()
-        converter = ObjectConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda message: self.logs.append(str(message)),
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            diagnostics=diagnostics,
+        converter = self.make_converter(
+            ObjectConverter, log_callback=lambda message: self.logs.append(str(message)), diagnostics=diagnostics,
         )
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, skipped=1),
-        )
+        assert_resource_counts(self, converter, requested=1, skipped=1)
         self.assertFalse(
             os.path.exists(
                 os.path.join(self.godot_dir, "objects", rejected_name)
@@ -708,26 +605,13 @@ class TestObjectConverterYYPFiltering(unittest.TestCase):
         )
 
 
-class TestObjectSourceContainment(unittest.TestCase):
+class TestObjectSourceContainment(ProjectDirectoryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         self.diagnostics = DiagnosticCollector()
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self) -> ObjectConverter:
-        return ObjectConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            diagnostics=self.diagnostics,
-        )
+        return self.make_converter(ObjectConverter, log_callback=self.logs.append, diagnostics=self.diagnostics)
 
     def _write_json(self, path: str, value: object) -> None:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -798,11 +682,7 @@ class TestObjectSourceContainment(unittest.TestCase):
         )
 
         self.assertFalse(contained)
-        rejected = [
-            diagnostic
-            for diagnostic in self.diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(self.diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, "objects/o_owner/o_owner.yy")
         self.assertEqual(rejected[0].manifest_entry, "eventList[0].sourceFile")
@@ -925,11 +805,7 @@ class TestObjectSourceContainment(unittest.TestCase):
             converter._object_source_paths,
             {"o_inside": "objects/nested/custom_object.yy"},
         )
-        rejected = [
-            diagnostic
-            for diagnostic in self.diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(self.diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertIsNone(rejected[0].source_path)
         self.assertEqual(rejected[0].resource_type, "project")
@@ -946,11 +822,7 @@ class TestObjectSourceContainment(unittest.TestCase):
         valid_objects = self._make_converter()._get_valid_object_names()
 
         self.assertEqual(valid_objects, {})
-        rejected = [
-            diagnostic
-            for diagnostic in self.diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(self.diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, "ADirectory.yyp")
         self.assertEqual(rejected[0].resource_type, "project")
@@ -1270,11 +1142,7 @@ class TestObjectSourceContainment(unittest.TestCase):
             ),
             ("s_safe", "sprites/s_safe/s_safe.yy"),
         )
-        rejected = [
-            diagnostic
-            for diagnostic in self.diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        rejected = diagnostics_for(self.diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
         self.assertEqual(
             len(rejected),
             len(malformed_paths) + len(unsafe_names),
@@ -1401,17 +1269,8 @@ class TestObjectSourceContainment(unittest.TestCase):
         self.assertIn("eventList[2].sourceFile", rejected_fields)
 
 
-class TestObjectConverterSubfolders(unittest.TestCase):
+class TestObjectConverterSubfolders(ProjectDirectoryCase):
     """Test that objects respect GameMaker's folder hierarchy."""
-
-    def setUp(self):
-        self.gm_dir: str = tempfile.mkdtemp()
-        self.godot_dir: str = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _make_converter(self, macro_configuration: str | None = None) -> ObjectConverter:
         return ObjectConverter(
@@ -1484,17 +1343,8 @@ class TestObjectConverterSubfolders(unittest.TestCase):
                         "Root-level object should remain at objects/o_ctrl/")
 
 
-class TestScriptGeneration(unittest.TestCase):
+class TestScriptGeneration(ProjectDirectoryCase):
     """Test .gd script file generation for objects."""
-
-    def setUp(self):
-        self.gm_dir: str = tempfile.mkdtemp()
-        self.godot_dir: str = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _make_converter(
         self,
@@ -2585,10 +2435,7 @@ class TestScriptGeneration(unittest.TestCase):
         ):
             converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(finalize_unfinished_as=None).resources,
-            ConversionCounts(requested=1, executed=1, skipped=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, skipped=1)
         for extension in (".gd", ".tscn"):
             self.assertFalse(
                 os.path.exists(
@@ -2600,11 +2447,7 @@ class TestScriptGeneration(unittest.TestCase):
                     )
                 )
             )
-        read_diagnostics = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-OBJECT-EVENT-SOURCE-READ"
-        ]
+        read_diagnostics = diagnostics_for(diagnostics, "GM2GD-OBJECT-EVENT-SOURCE-READ")
         self.assertEqual(len(read_diagnostics), 1)
         self.assertEqual(
             read_diagnostics[0].source_path,
@@ -2638,10 +2481,7 @@ class TestScriptGeneration(unittest.TestCase):
             converter = self._make_converter(diagnostics=diagnostics)
             converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(finalize_unfinished_as=None).resources,
-            ConversionCounts(requested=1, executed=1, skipped=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, skipped=1)
         self.assertFalse(
             os.path.exists(
                 os.path.join(
@@ -2652,11 +2492,7 @@ class TestScriptGeneration(unittest.TestCase):
                 )
             )
         )
-        rejected = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-OBJECT-EVENT-SOURCE-REJECTED"
-        ]
+        rejected = diagnostics_for(diagnostics, "GM2GD-OBJECT-EVENT-SOURCE-REJECTED")
         self.assertEqual(len(rejected), 1)
         self.assertEqual(rejected[0].source_path, "objects/o_rejected/o_rejected.yy")
         self.assertEqual(rejected[0].resource, "o_rejected")
@@ -2675,10 +2511,7 @@ class TestScriptGeneration(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(finalize_unfinished_as=None).resources,
-            ConversionCounts(requested=2, executed=2, completed=2),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=2)
         self.assertTrue(
             os.path.isfile(
                 os.path.join(
@@ -3256,10 +3089,7 @@ class TestScriptGeneration(unittest.TestCase):
 
         self.assertFalse(os.path.exists(gd_path))
         self.assertFalse(os.path.exists(tscn_path))
-        self.assertEqual(
-            converter.conversion_step_result(finalize_unfinished_as=None).resources,
-            ConversionCounts(requested=1, executed=1, skipped=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, skipped=1)
         self.assertIn("Could not transpile", "\n".join(str(msg) for msg in self.logs))
 
     def test_script_supports_sprite_and_image_index(self):
@@ -3433,21 +3263,10 @@ class TestScriptGeneration(unittest.TestCase):
             {"eventType": 4, "eventNum": 0, "collisionObjectId": {"name": "o_bullet"}}
         ], create_empty_event_sources=False)
         diagnostics = DiagnosticCollector()
-        converter = ObjectConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-            diagnostics=diagnostics,
-        )
+        converter = self.make_converter(ObjectConverter, diagnostics=diagnostics)
         converter.convert_all()
 
-        missing_diagnostics = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-OBJECT-MISSING-COLLISION-EVENT-SOURCE"
-        ]
+        missing_diagnostics = diagnostics_for(diagnostics, "GM2GD-OBJECT-MISSING-COLLISION-EVENT-SOURCE")
         self.assertEqual(len(missing_diagnostics), 1)
         self.assertEqual(missing_diagnostics[0].resource, "o_test")
         self.assertEqual(missing_diagnostics[0].event, "_on_collision_o_bullet")
@@ -3663,22 +3482,12 @@ class TestScriptGeneration(unittest.TestCase):
         self.assertIn("func _on_event_99_5():", content)
 
 
-class TestParseObjectYYEvents(unittest.TestCase):
+class TestParseObjectYYEvents(ProjectDirectoryCase):
     """Test that _parse_object_yy extracts event lists."""
 
     def setUp(self):
-        self.gm_dir: str = tempfile.mkdtemp()
-        self.godot_dir: str = tempfile.mkdtemp()
-        self.converter = ObjectConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: None,
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
+        super().setUp()
+        self.converter = self.make_converter(ObjectConverter, log_callback=lambda msg: None)
 
     def _write_object_yy(self, object_name: str, content: str) -> None:
         obj_dir = os.path.join(self.gm_dir, "objects", object_name)
@@ -3814,23 +3623,13 @@ class _ObjectReadTrace(dict[str, JsonValue]):
         return super().get(key)
 
 
-class TestObjectTypedAcquisition(unittest.TestCase):
+class TestObjectTypedAcquisition(ProjectDirectoryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
+        super().setUp()
         self.yy_path = os.path.join(self.gm_dir, "objects", "o", "o.yy")
         os.makedirs(os.path.dirname(self.yy_path))
-        self.logs: list[str] = []
-        self.converter = ObjectConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=self.logs.append, progress_callback=lambda _: None,
-            conversion_running=lambda: True,
-        )
+        self.converter = self.make_converter(ObjectConverter, log_callback=self.logs.append)
         self._write('{}')
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _write(self, source: str) -> None:
         with open(self.yy_path, "w", encoding="utf-8") as stream:

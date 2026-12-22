@@ -1,6 +1,6 @@
 # Function complexity removal plan
 
-These source-reviewed boundaries describe how to remove existing complexity without changing behavior. The required C90 gate fixes the threshold at 15. Each of the 115 named tasks below corresponds to an individually reviewed existing function in `complexity-exceptions.json`; its measured score is also its ceiling. New or increased debt fails. Improvements must tighten both measured score and ceiling, and functions reduced to 15 or removed require deleting their exceptions and completed tasks. The policy and these removal boundaries fulfill the complexity baseline in [issue #795](https://github.com/Infiland/GM2Godot/issues/795).
+The required C90 check sets a complexity limit of 15. Each task below covers one reviewed function in `complexity-exceptions.json` and describes how to simplify it while preserving behavior. Its measured score is also its ceiling. The check rejects unlisted functions over the limit and scores above a reviewed ceiling. When a score falls, lower both the recorded score and its ceiling. Delete the exception and the task once the score reaches 15 or below, or when the function is removed. This policy and plan fulfill the complexity baseline in [issue #795](https://github.com/Infiland/GM2Godot/issues/795).
 
 <a id="fn-a68fc18d29d2bd3f"></a>
 
@@ -690,18 +690,6 @@ Removal: Extract conversion-step execution/accounting and final exception resolu
 
 Existing checks: `tests.test_converter_transaction.TestConverterManagedOutputTransaction.test_mid_run_cancellation_after_real_write_preserves_baseline`, `tests.test_converter.TestConverterOutcomes.test_runtime_error_precedes_finalizer_error`
 
-<a id="fn-bfa87cbeee92f17b"></a>
-
-## `src/conversion/fonts.py::FontConverter._find_disk_font_files`
-
-Discover contained disk fonts without a YYP manifest.
-
-Preserve: Keep sorted scan/reverse child scheduling, no symlink directory traversal, cross-family validation and report callback order.
-
-Removal: Extract entry classification/resolution and accepted font validation from DFS.
-
-Existing checks: `tests.test_fonts.TestFontConverterSourcePathContainment.test_rejects_disk_fallback_font_directory_link`, `tests.test_fonts.TestFontConverterSourcePathContainment.test_disk_fallback_rejects_contained_cross_family_font_yy_link`
-
 <a id="fn-61f436db49ea69c6"></a>
 
 ## `src/conversion/fonts.py::FontConverter._process_font`
@@ -725,174 +713,6 @@ Preserve: Preserve manifest self exception, auxiliary/unmanaged skipping before 
 Removal: Extract one canonical entry classification and current-entry validation.
 
 Existing checks: `tests.test_generation_inventory.TestGenerationInventory.test_legacy_manifest_migration_completes_unchanged_managed_roots`, `tests.test_generation_inventory.TestGenerationInventory.test_legacy_migration_rejects_ambiguous_or_nonfinite_json`
-
-<a id="fn-cc26607ae8eac241"></a>
-
-## `src/conversion/gml_transpiler_parts/emitter.py::_emit_descriptor_call`
-
-Lower descriptor-specific function calls after arity validation.
-
-Preserve: Keep arity first, base instance arguments before domain overrides and exact self/other/default placement.
-
-Removal: Extract keyboard/method, callback-array, instance-domain and variadic groups.
-
-Existing checks: `tests.test_gml_api_manifest.TestGMLAPIManifest.test_function_descriptor_arity_validation_is_deterministic`, `tests.test_gml_transpiler.TestGMLStatementTranspiler.test_audio_helpers_lower_sound_assets_to_runtime`
-
-<a id="fn-b04bcaba675ffa3a"></a>
-
-## `src/conversion/gml_transpiler_parts/emitter.py::_emit_expression`
-
-Emit typed expression nodes recursively.
-
-Preserve: Preserve child evaluation order, operator precedence and receiver/static binding.
-
-Removal: Extract Call and FunctionLiteral emission.
-
-Existing checks: `tests.test_gml_transpiler.TestGMLExpressionTranspiler.test_omitted_call_arguments_emit_gml_undefined`, `tests.test_gml_transpiler.TestGMLExpressionTranspiler.test_template_string_target_expressions_are_evaluated_once`
-
-<a id="fn-ac0c1a7f90ca0a8f"></a>
-
-## `src/conversion/gml_transpiler_parts/emitter.py::_emit_name`
-
-Emit scope/builtin/asset names with collision precedence.
-
-Preserve: Preserve locals/static/asset-global precedence and resolve_asset_names=False checks.
-
-Removal: Separate nonlocal builtin/legacy and instance resolution.
-
-Existing checks: `tests.test_gml_transpiler.TestGMLStatementTranspiler.test_scope_lookup_precedence_and_asset_values_are_explicit`, `tests.test_gml_transpiler.TestGMLStatementTranspiler.test_rejects_unscoped_asset_name_variable_collisions`
-
-<a id="fn-5ff66ad16f1b49a6"></a>
-
-## `src/conversion/gml_transpiler_parts/enum_helpers.py::_evaluate_enum_expression`
-
-Evaluate constant enum expressions.
-
-Preserve: Binary left then right still evaluates right when left is None; named calls stop at their first nonconstant argument.
-
-Removal: Extract unary and named-call argument evaluation.
-
-Existing checks: `tests.test_gml_expression_api.GMLExpressionAPITests.test_enum_and_constant_semantic_operations_preserve_results_and_errors`
-
-<a id="fn-181c028b48470bc2"></a>
-
-## `src/conversion/gml_transpiler_parts/enum_helpers.py::_reject_enum_mutation_expression`
-
-Reject forbidden enum mutations across supported children.
-
-Preserve: Check forbidden mutation call before callee/arguments; do not start traversing previously ignored nodes.
-
-Removal: Merge identical Struct/DSMap branches, then separate supported-child recursion.
-
-Existing checks: `tests.test_gml_transpiler.TestGMLExpressionTranspiler.test_rejects_enum_member_mutation`, `tests.test_gml_transpiler.TestGMLExpressionTranspiler.test_allows_enum_member_as_non_mutating_index`
-
-<a id="fn-eda12c7a369b9618"></a>
-
-## `src/conversion/gml_transpiler_parts/expression_parser.py::_ExpressionParser._parse_postfix`
-
-Parse postfix calls/accessors with token positions.
-
-Preserve: Preserve match/consume order, omitted sentinels and source errors.
-
-Removal: Extract call-argument and bracket-suffix readers.
-
-Existing checks: `tests.test_gml_transpiler.TestGMLExpressionTranspiler.test_omitted_call_arguments_emit_gml_undefined`, `tests.test_gml_transpiler.TestGMLExpressionTranspiler.test_transpiles_multiple_template_expressions_and_accessors`
-
-<a id="fn-590b832be1d76089"></a>
-
-## `src/conversion/gml_transpiler_parts/expression_parser.py::_ExpressionParser._parse_primary`
-
-Parse literals/names/arrays/structs/function expressions.
-
-Preserve: Keep quoted/empty-key errors, parser cursor and original error positions.
-
-Removal: Extract string and array/struct readers.
-
-Existing checks: `tests.test_gml_transpiler.TestGMLExpressionTranspiler.test_transpiles_nameof_enum_member_after_declaration`, `tests.test_gml_transpiler.TestGMLExpressionTranspiler.test_rejects_malformed_template_strings`
-
-<a id="fn-08e62a3c55d23968"></a>
-
-## `src/conversion/gml_transpiler_parts/gml_function_dispatch.py::_build_function_descriptors`
-
-Register the finite GML descriptor catalog.
-
-Preserve: Keep insertion order, duplicate collisions, final overrides and all public descriptor metadata.
-
-Removal: Extract core-value, resource/instance and platform registration phases with typed table helper.
-
-Existing checks: `tests.test_gml_api_manifest.TestGMLAPIManifest.test_function_descriptors_include_lowering_metadata_and_issue_urls`, `tests.test_gml_api_manifest.TestGMLAPIManifest.test_function_descriptors_cover_current_implemented_call_helpers`
-
-<a id="fn-6403511a9bed2866"></a>
-
-## `src/conversion/gml_transpiler_parts/preprocessor.py::preprocess_gml_source`
-
-Preprocess active directives to normalized source.
-
-Preserve: Share only identical state logic; retain macro continuations, normalized output and first diagnostic.
-
-Removal: Extract conditional frame transitions and active-directive handling.
-
-Existing checks: `tests.test_gml_transpiler.TestGMLExpressionTranspiler.test_preprocessor_conditionals_skip_disabled_code`, `tests.test_gml_transpiler.TestGMLExpressionTranspiler.test_preprocessor_define_values_feed_macro_expansion`
-
-<a id="fn-5850f1ee7d7e600b"></a>
-
-## `src/conversion/gml_transpiler_parts/preprocessor.py::preprocess_gml_source_preserving_layout`
-
-Preprocess directives while preserving original source layout.
-
-Preserve: Retain exact offsets/newlines, macro continuations and distinct layout policy; avoid merging normalized-output semantics.
-
-Removal: Extract conditional frame transitions and span blanking.
-
-Existing checks: `tests.test_gml_lexical_api.GMLLexicalAPIBehaviorTests.test_preprocessing_models_layout_bytes_positions_and_failures`, `tests.test_gml_source_maps.TestGMLSourceMaps.test_source_map_tracks_comments_macros_multiline_and_nested_blocks`
-
-<a id="fn-352ef2975d8347cb"></a>
-
-## `src/conversion/gml_transpiler_parts/statements.py::_assignment_target_reader_writer`
-
-Build assignment target reader/writer closures.
-
-Preserve: Keep _record_instance_assignment stage, cached target/key order and closure captures.
-
-Removal: Separate scoped/builtin resolution from collection/selector handling.
-
-Existing checks: `tests.test_gml_transpiler.TestGMLStatementTranspiler.test_assignment_expression_results_cover_member_and_accessor_targets`, `tests.test_gml_transpiler.TestGMLStatementTranspiler.test_transpiles_postincrement_in_simple_array_assignment_index`
-
-<a id="fn-3b9a5f8787d0afc0"></a>
-
-## `src/conversion/gml_transpiler_parts/statements.py::transpile_statement`
-
-Transpile statement forms with mutable scope/control state.
-
-Preserve: Preserve finally capture, shared sets/counters, LHS-before-RHS, lazy nullish preludes and writeback; do not repair unrelated unreachable DS-list raise after DS-grid raise.
-
-Removal: Extract control-flow/throw, delete, increment and assignment phases.
-
-Existing checks: `tests.test_gml_transpiler.TestGMLStatementTranspiler.test_finally_preserves_abrupt_control_flow_from_try_body`, `tests.test_gml_transpiler.TestGMLStatementTranspiler.test_transpiles_nullish_assignment`
-
-<a id="fn-2c8302b8062c3df5"></a>
-
-## `src/conversion/gml_transpiler_parts/tokens.py::tokenize_gml_source`
-
-Tokenize source with exact cursors and positions.
-
-Preserve: Outer cursor retains newline/operator order and unterminated-prefix location.
-
-Removal: Extract string/numeric and dollar/hash prefix readers.
-
-Existing checks: `tests.test_gml_tokenizer.TestGMLTokenizerLineColumns.test_public_tokens_preserve_exact_lf_crlf_cr_and_mixed_positions`, `tests.test_gml_tokenizer.TestGMLTokenizerLineColumns.test_rejects_unterminated_verbatim_string_at_prefix_location`
-
-<a id="fn-3dc44b113d04833b"></a>
-
-## `src/conversion/gml_transpiler_parts/utils.py::split_assignment`
-
-Find top-level assignment operators while respecting quoted/depth syntax.
-
-Preserve: Keep escapes/depth transitions/operator order and comparison filtering.
-
-Removal: Extract quoted consumption or top-level operator recognition.
-
-Existing checks: `tests.test_gml_transpiler.TestGMLExpressionTranspiler.test_verbatim_content_is_not_split_as_comments_or_statements`, `tests.test_gml_transpiler.TestGMLStatementTranspiler.test_transpiles_compound_assignments`
 
 <a id="fn-3abe33ab62fc41fa"></a>
 
@@ -1110,18 +930,6 @@ Removal: Extract reserved-name validation and regular-file capture from recursiv
 
 Existing checks: `tests.test_managed_output_workspace.TestManagedOutputWorkspace.test_cleanup_rejects_hardlinked_stage_then_retries_safely`, `tests.test_managed_output_workspace.TestManagedOutputWorkspace.test_changed_ownership_marker_is_preserved_until_restored`
 
-<a id="fn-072cf50565558748"></a>
-
-## `src/conversion/notes.py::NoteConverter._discover_notes`
-
-Discover contained text notes and companion metadata.
-
-Preserve: Retain sorted DFS/dedup, one resolved-entry map, metadata live read timing and symlink rejection before text copy.
-
-Removal: Extract directory entry collection and note asset assembly.
-
-Existing checks: `tests.test_notes.TestNoteConverterSourceContainment.test_rejects_external_companion_yy_without_reading_it`, `tests.test_notes.TestNoteConverterSourceContainment.test_final_pre_copy_check_rejects_late_note_symlink_swap`
-
 <a id="fn-e47f1faeb860c46f"></a>
 
 ## `src/conversion/script_generator.py::generate_script_content`
@@ -1145,18 +953,6 @@ Preserve: Keep comment/directive-before-identifier order, line_has_code, backsla
 Removal: Extract directive, number and quoted-string readers while the outer cursor owns locations.
 
 Existing checks: `tests.test_shader_translation.TestGameMakerShaderTranslation.test_declaration_like_comments_do_not_change_parser_results`, `tests.test_shader_translation.TestGameMakerShaderTranslation.test_rejects_preprocessor_directive`
-
-<a id="fn-75a9e24c9c9bb67a"></a>
-
-## `src/conversion/shaders.py::ShaderConverter._disk_shader_assets`
-
-Discover contained shader stages and companion YY metadata.
-
-Preserve: Keep sorted DFS/source containment, expected YY name, read YY then live subfolder reread, same-directory stage ownership and first-stage authority.
-
-Removal: Extract directory scan/classification and asset builder merging.
-
-Existing checks: `tests.test_shaders.TestShaderSourcePathContainment.test_disk_fallback_rejects_yy_symlink_but_converts_safe_stage`, `tests.test_shaders.TestShaderAssetOwnershipAndStages.test_dual_stage_asset_publishes_one_complete_shader`
 
 <a id="fn-6e221c1c26e19d81"></a>
 

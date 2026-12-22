@@ -2,7 +2,6 @@
 
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -446,7 +445,7 @@ class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedR
         with open(lock_path, "rb") as lock_file:
             self.assertEqual(lock_file.read(), existing_content)
 
-    def test_project_lock_initialization_recovers_after_hard_exit(self) -> None:
+    def _interrupt_lock_initialization(self, project_path: str, phase: str) -> None:
         interruption_script = """
 import os
 import sys
@@ -469,13 +468,9 @@ included_locking.acquire_included_project_lock(
     project_identity,
 )
 """
-        environment = os.environ.copy()
-        existing_python_path = environment.get("PYTHONPATH")
-        environment["PYTHONPATH"] = (
-            PROJECT_ROOT
-            if not existing_python_path
-            else PROJECT_ROOT + os.pathsep + existing_python_path
-        )
+        self._assert_process_interruption(interruption_script, project_path, phase)
+
+    def test_project_lock_initialization_recovers_after_hard_exit(self) -> None:
         partial_phases = {
             "temporary-created": b"",
             "temporary-partially-written": (
@@ -495,25 +490,7 @@ included_locking.acquire_included_project_lock(
             with self.subTest(phase=phase):
                 project_path = tempfile.mkdtemp()
                 self.addCleanup(shutil.rmtree, project_path)
-                interrupted = subprocess.run(
-                    (
-                        sys.executable,
-                        "-c",
-                        interruption_script,
-                        project_path,
-                        phase,
-                    ),
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                    env=environment,
-                )
-                self.assertEqual(
-                    interrupted.returncode,
-                    86,
-                    interrupted.stdout + interrupted.stderr,
-                )
+                self._interrupt_lock_initialization(project_path, phase)
                 lock_path = os.path.join(
                     project_path,
                     _included_constants.INCLUDED_FILES_LOCK_NAME,
@@ -598,48 +575,7 @@ included_locking.acquire_included_project_lock(
             temporary_file.flush()
             os.fsync(temporary_file.fileno())
 
-        interruption_script = """
-import os
-import sys
-from src.conversion import included_files as included_files_module
-from src.conversion.included_files_parts import file_publication as included_file_publication
-from src.conversion.included_files_parts import locking as included_locking
-
-project_path = sys.argv[1]
-
-def stop_after_phase(phase: str) -> None:
-    if phase == "temporary-cleanup-quarantined":
-        os._exit(86)
-
-included_locking.after_included_lock_initialization_phase = stop_after_phase
-project_identity = included_file_publication.ensure_included_output_project_root(
-    project_path
-)
-included_locking.acquire_included_project_lock(
-    project_path,
-    project_identity,
-)
-"""
-        environment = os.environ.copy()
-        existing_python_path = environment.get("PYTHONPATH")
-        environment["PYTHONPATH"] = (
-            PROJECT_ROOT
-            if not existing_python_path
-            else PROJECT_ROOT + os.pathsep + existing_python_path
-        )
-        interrupted = subprocess.run(
-            (sys.executable, "-c", interruption_script, project_path),
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=environment,
-        )
-        self.assertEqual(
-            interrupted.returncode,
-            86,
-            interrupted.stdout + interrupted.stderr,
-        )
+        self._interrupt_lock_initialization(project_path, "temporary-cleanup-quarantined")
         self.assertFalse(os.path.lexists(temporary_path))
         with open(tombstone_path, "rb") as tombstone_file:
             self.assertEqual(

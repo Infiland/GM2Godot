@@ -31,153 +31,88 @@ _OCTAL_DIGITS = frozenset("01234567")
 
 
 def tokenize_gml_source(source: str) -> list[Token]:
+    newline_positions = [i for i, char in enumerate(source) if char == "\n"]
     tokens: list[Token] = []
-    newline_positions = [
-        position for position, char in enumerate(source) if char == "\n"
-    ]
     index = 0
     while index < len(source):
         char = source[index]
-        line, column = _line_column_from_newline_positions(
-            newline_positions,
-            index,
-        )
-
+        if char.isspace() and char not in "\r\n":
+            index += 1
+            continue
+        line, column = _line_column_from_newline_positions(newline_positions, index)
         if char in "\r\n":
-            if char == "\r" and index + 1 < len(source) and source[index + 1] == "\n":
+            # A CRLF token reports the CR's column but the LF's source index.
+            if source.startswith("\r\n", index):
                 index += 1
-            tokens.append(Token("NEWLINE", "\n", line=line, column=column, index=index))
+            tokens.append(Token("NEWLINE", "\n", line, column, index))
             index += 1
             continue
+        try:
+            kind, value, end = _read_token(source, index)
+        except GMLTranspileError as exc:
+            raise exc.with_location(line, column) from exc
+        tokens.append(Token(kind, value, line, column, index))
+        index = end
 
-        if char.isspace():
-            index += 1
-            continue
-
-        if is_verbatim_string_start(source, index):
-            try:
-                verbatim = read_verbatim_string(source, index)
-            except GMLTranspileError as exc:
-                raise exc.with_location(line, column) from exc
-            tokens.append(
-                Token(
-                    "VERBATIM_STRING",
-                    verbatim,
-                    line=line,
-                    column=column,
-                    index=index,
-                )
-            )
-            index += len(verbatim)
-            continue
-
-        if char.isdigit() or (char == "." and index + 1 < len(source) and source[index + 1].isdigit()):
-            try:
-                number_end = _read_number(source, index)
-            except GMLTranspileError as exc:
-                raise exc.with_location(line, column) from exc
-            tokens.append(Token("NUMBER", source[index:number_end].replace("_", ""), line=line, column=column, index=index))
-            index = number_end
-            continue
-
-        if char == '"' or char == "'":
-            try:
-                tokens.append(Token("STRING", _read_string(source, index), line=line, column=column, index=index))
-            except GMLTranspileError as exc:
-                raise exc.with_location(line, column) from exc
-            index += len(tokens[-1].value)
-            continue
-
-        if char == "$":
-            if source.startswith('$"', index):
-                try:
-                    template = read_template_string(source, index)
-                except GMLTranspileError as exc:
-                    raise exc.with_location(line, column) from exc
-                tokens.append(
-                    Token(
-                        "TEMPLATE_STRING",
-                        template,
-                        line=line,
-                        column=column,
-                        index=index,
-                    )
-                )
-                index += len(template)
-                continue
-            next_char = source[index + 1] if index + 1 < len(source) else ""
-            if next_char.lower() in "0123456789abcdef" or next_char == "_":
-                try:
-                    hex_end = _read_hex_number(source, index + 1)
-                except GMLTranspileError as exc:
-                    raise exc.with_location(line, column) from exc
-                tokens.append(Token("NUMBER", f"0x{source[index + 1:hex_end].replace('_', '')}", line=line, column=column, index=index))
-                index = hex_end
-            else:
-                tokens.append(Token("OP", char, line=line, column=column, index=index))
-                index += 1
-            continue
-
-        if char == "#":
-            if _source_startswith_directive(source, index, "#macro"):
-                tokens.append(Token("DIRECTIVE", "#macro", line=line, column=column, index=index))
-                index += len("#macro")
-                continue
-            previous_index = index - 1
-            while previous_index >= 0 and source[previous_index].isspace():
-                previous_index -= 1
-            if previous_index >= 0 and source[previous_index] == "[":
-                tokens.append(Token("OP", char, line=line, column=column, index=index))
-                index += 1
-                continue
-            try:
-                color_literal, color_end = _read_hash_color_literal(source, index)
-            except GMLTranspileError as exc:
-                raise exc.with_location(line, column) from exc
-            tokens.append(Token("NUMBER", color_literal, line=line, column=column, index=index))
-            index = color_end
-            continue
-
-        if char.isalpha() or char == "_":
-            start = index
-            index += 1
-            while index < len(source) and (source[index].isalnum() or source[index] == "_"):
-                index += 1
-            identifier = source[start:index]
-            try:
-                validate_gml_identifier(identifier)
-            except GMLTranspileError as exc:
-                raise exc.with_location(line, column) from exc
-            block_delimiter = BLOCK_DELIMITER_REPLACEMENTS.get(identifier)
-            if block_delimiter is not None:
-                tokens.append(Token("OP", block_delimiter, line=line, column=column, index=start))
-            else:
-                tokens.append(Token("IDENT", identifier, line=line, column=column, index=start))
-            continue
-
-        matched_operator = None
-        for operator in MULTI_CHAR_OPERATORS:
-            if source.startswith(operator, index):
-                matched_operator = operator
-                break
-        if matched_operator is not None:
-            tokens.append(Token("OP", matched_operator, line=line, column=column, index=index))
-            index += len(matched_operator)
-            continue
-
-        if char in "+-*/%&|^~!=<>()[]{}?:,.;.@":
-            tokens.append(Token("OP", char, line=line, column=column, index=index))
-            index += 1
-            continue
-
-        raise GMLTranspileError(f"Unexpected character: {char}", line=line, column=column)
-
-    eof_line, eof_column = _line_column_from_newline_positions(
-        newline_positions,
-        len(source),
-    )
-    tokens.append(Token("EOF", "", line=eof_line, column=eof_column, index=len(source)))
+    line, column = _line_column_from_newline_positions(newline_positions, index)
+    tokens.append(Token("EOF", "", line, column, index))
     return tokens
+
+
+def _read_token(source: str, start: int) -> tuple[str, str, int]:
+    """Return the kind, normalized value and exclusive source end."""
+    char = source[start]
+    if is_verbatim_string_start(source, start):
+        value = read_verbatim_string(source, start)
+        return "VERBATIM_STRING", value, start + len(value)
+    if char in ("'", '"'):
+        value = _read_string(source, start)
+        return "STRING", value, start + len(value)
+    if char == "$":
+        return _read_dollar_token(source, start)
+    if char == "#":
+        return _read_hash_token(source, start)
+    if char.isdigit() or (char == "." and source[start + 1:start + 2].isdigit()):
+        end = _read_number(source, start)
+        return "NUMBER", source[start:end].replace("_", ""), end
+    if char.isalpha() or char == "_":
+        end = start + 1
+        while end < len(source) and (source[end].isalnum() or source[end] == "_"):
+            end += 1
+        name = source[start:end]
+        validate_gml_identifier(name)
+        if name in BLOCK_DELIMITER_REPLACEMENTS:
+            return "OP", BLOCK_DELIMITER_REPLACEMENTS[name], end
+        return "IDENT", name, end
+    for operator in MULTI_CHAR_OPERATORS:
+        if source.startswith(operator, start):
+            return "OP", operator, start + len(operator)
+    if char in "+-*/%&|^~!=<>()[]{}?:,.;.@":
+        return "OP", char, start + 1
+    raise GMLTranspileError(f"Unexpected character: {char}")
+
+
+def _read_dollar_token(source: str, start: int) -> tuple[str, str, int]:
+    if source.startswith('$"', start):
+        value = read_template_string(source, start)
+        return "TEMPLATE_STRING", value, start + len(value)
+    following = source[start + 1:start + 2]
+    if following and following not in _HEX_DIGITS and following != "_":
+        return "OP", "$", start + 1
+    end = _read_hex_number(source, start + 1)
+    return "NUMBER", "0x" + source[start + 1:end].replace("_", ""), end
+
+
+def _read_hash_token(source: str, start: int) -> tuple[str, str, int]:
+    if _source_startswith_directive(source, start, "#macro"):
+        return "DIRECTIVE", "#macro", start + len("#macro")
+    previous = start - 1
+    while previous >= 0 and source[previous].isspace():
+        previous -= 1
+    if previous >= 0 and source[previous] == "[":
+        return "OP", "#", start + 1
+    value, end = _read_hash_color_literal(source, start)
+    return "NUMBER", value, end
 
 
 def _line_column_from_newline_positions(
@@ -208,7 +143,7 @@ def tokenize_gml_expression(source: str) -> list[Token]:
 
 def _read_number(source: str, start: int) -> int:
     if source.startswith(("0b", "0B"), start):
-        return _read_binary_number(source, start)
+        return _read_integer_digits(source, start + 2, "01", "binary")
 
     if source.startswith(("0x", "0X"), start):
         return _read_hex_number(source, start + 2)
@@ -217,54 +152,30 @@ def _read_number(source: str, start: int) -> int:
 
 
 def _read_decimal_number(source: str, start: int) -> int:
-    index = start
-    if source[index] == ".":
+    leading_dot = source[start] == "."
+    index, saw_digit = _read_separated_digits(source, start + int(leading_dot), "0123456789", "numeric")
+    if not saw_digit:
+        # isdigit() also admits non-ASCII characters that cannot start a GML number.
+        raise GMLTranspileError("Malformed numeric literal")
+    if not leading_dot and source.startswith(".", index):
         index += 1
-        index, saw_fraction_digit = _read_separated_digits(
-            source,
-            index,
-            "0123456789",
-            "numeric",
-        )
-        if not saw_fraction_digit:
+        if source.startswith("_", index):
             raise GMLTranspileError("Malformed numeric literal")
-        return index
-
-    index, _saw_integer_digit = _read_separated_digits(
-        source,
-        index,
-        "0123456789",
-        "numeric",
-    )
-    if index < len(source) and source[index] == ".":
-        index += 1
-        if index < len(source) and source[index] == "_":
-            raise GMLTranspileError("Malformed numeric literal")
-        index, _saw_fraction_digit = _read_separated_digits(
-            source,
-            index,
-            "0123456789",
-            "numeric",
-        )
-
+        index, _ = _read_separated_digits(source, index, "0123456789", "numeric")
     return index
+
+
+def _read_integer_digits(source: str, start: int, digits: str, kind: str) -> int:
+    end, saw_digit = _read_separated_digits(source, start, digits, kind)
+    if not saw_digit:
+        raise GMLTranspileError(f"Malformed {kind} literal")
+    if end < len(source) and source[end].isalnum():
+        raise GMLTranspileError(f"Invalid {kind} literal digit: {source[end]}")
+    return end
 
 
 def _read_hex_number(source: str, start: int) -> int:
-    index, saw_digit = _read_separated_digits(
-        source,
-        start,
-        "0123456789abcdef",
-        "hexadecimal",
-    )
-
-    if not saw_digit:
-        raise GMLTranspileError("Malformed hexadecimal literal")
-
-    if index < len(source) and source[index].isalnum():
-        raise GMLTranspileError(f"Invalid hexadecimal literal digit: {source[index]}")
-
-    return index
+    return _read_integer_digits(source, start, "0123456789abcdef", "hexadecimal")
 
 
 def _read_hash_color_literal(source: str, start: int) -> tuple[str, int]:
@@ -284,23 +195,6 @@ def _read_hash_color_literal(source: str, start: int) -> tuple[str, int]:
     green = value[2:4]
     blue = value[4:6]
     return f"0x{blue}{green}{red}".lower(), hex_end
-
-
-def _read_binary_number(source: str, start: int) -> int:
-    index, saw_digit = _read_separated_digits(
-        source,
-        start + 2,
-        "01",
-        "binary",
-    )
-
-    if not saw_digit:
-        raise GMLTranspileError("Malformed binary literal")
-
-    if index < len(source) and source[index].isalnum():
-        raise GMLTranspileError(f"Invalid binary literal digit: {source[index]}")
-
-    return index
 
 
 def _read_separated_digits(

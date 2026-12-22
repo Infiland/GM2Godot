@@ -5,15 +5,12 @@ with the real font converter and asset registry, then asks Godot for the
 generated runtime's text metrics, line layout and glyph quads, including
 scaled, rotated and corner-coloured text. Every value is compared with
 ``tests.gamemaker_font_reference``, an independent model of the GameMaker
-runner. When ``xvfb-run`` is available the same text is rendered with the
-OpenGL renderer and compared with the reference pixel by pixel.
+runner. When OpenGL is available the same text is rendered and compared
+with the reference pixel by pixel.
 """
 from __future__ import annotations
 
 import json
-import os
-import shutil
-import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -21,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, cast
 
-from PIL import Image, ImageChops
+from PIL import Image
 
 from src.conversion.asset_registry import AssetRegistryConverter, render_asset_registry_script
 from src.conversion.diagnostics import DiagnosticCollector
@@ -51,7 +48,13 @@ from tests.gamemaker_font_reference import (
     write_font_project,
     write_gamemaker_font,
 )
-from tests.godot_test_support import find_smoke_godot_binary, write_fixture_text
+from tests.godot_test_support import (
+    assert_font_pixels,
+    render_frame,
+    require_smoke_godot,
+    run_godot,
+    write_fixture_text,
+)
 
 _RESULT_PREFIX = "FONT_TEXT_RESULT "
 _CANVAS_WIDTH = 800
@@ -509,15 +512,6 @@ def _quad_tuple(quad: ReferenceQuad) -> tuple[float, ...]:
     return (quad.code, quad.left, quad.top, quad.w, quad.h, quad.atlas_x, quad.atlas_y)
 
 
-def _max_channel_difference(actual: Image.Image, expected: Image.Image) -> int:
-    worst = 0
-    for band in ImageChops.difference(actual, expected).split():
-        high = band.getextrema()[1]
-        if isinstance(high, (int, float)):
-            worst = max(worst, int(high))
-    return worst
-
-
 class TestGameMakerTextReference(unittest.TestCase):
     """Pins the reference model to results of the runner's own functions."""
 
@@ -567,7 +561,6 @@ class TestGameMakerTextReference(unittest.TestCase):
 
 class TestFontTextGodot(unittest.TestCase):
     godot_binary: ClassVar[str]
-    workspace: ClassVar[tempfile.TemporaryDirectory[str]]
     gm_dir: ClassVar[Path]
     project_dir: ClassVar[Path]
     output_dir: ClassVar[Path]
@@ -582,12 +575,8 @@ class TestFontTextGodot(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        godot_binary = find_smoke_godot_binary()
-        if godot_binary is None:
-            raise unittest.SkipTest("Godot binary not available")
-        cls.godot_binary = godot_binary
-        cls.workspace = tempfile.TemporaryDirectory()
-        root = Path(cls.workspace.name)
+        cls.godot_binary = require_smoke_godot()
+        root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
         cls.gm_dir = root / "gm"
         cls.project_dir = root / "godot"
         cls.output_dir = root / "probe"
@@ -597,10 +586,6 @@ class TestFontTextGodot(unittest.TestCase):
         cls._write_gamemaker_project()
         cls._convert()
         cls._run_probe()
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.workspace.cleanup()
 
     @classmethod
     def _write_gamemaker_project(cls) -> None:
@@ -697,21 +682,10 @@ class TestFontTextGodot(unittest.TestCase):
             godot_binary=cls.godot_binary,
             timeout=180,
         )
-        environment = dict(os.environ, HOME=str(cls.output_dir))
-        completed = subprocess.run(
-            [
-                cls.godot_binary,
-                "--headless",
-                "--path",
-                str(cls.project_dir),
-                "--scene",
-                "res://font_probe.tscn",
-            ],
-            capture_output=True,
-            text=True,
+        completed = run_godot(
+            cls.output_dir,
+            [cls.godot_binary, "--headless", "--path", str(cls.project_dir), "--scene", "res://font_probe.tscn"],
             timeout=180,
-            check=False,
-            env=environment,
         )
         cls.probe_returncode = completed.returncode
         cls.probe_output = completed.stdout + completed.stderr
@@ -886,38 +860,7 @@ class TestFontTextGodot(unittest.TestCase):
                     self.assertEqual(values[13:], [channel for colour in quad.colours for channel in colour])
 
     def test_rendered_text_matches_gamemaker_pixels(self) -> None:
-        if shutil.which("xvfb-run") is None:
-            self.skipTest("xvfb-run is not available for an OpenGL render")
-        movie_dir = self.output_dir / "movie"
-        movie_dir.mkdir(exist_ok=True)
-        completed = subprocess.run(
-            [
-                "xvfb-run",
-                "-a",
-                "-s",
-                f"-screen 0 {_CANVAS_WIDTH + 64}x{_CANVAS_HEIGHT + 64}x24",
-                self.godot_binary,
-                "--path",
-                str(self.project_dir),
-                "--rendering-driver",
-                "opengl3",
-                "--write-movie",
-                str(movie_dir / "frame.png"),
-                "--fixed-fps",
-                "60",
-                "--quit-after",
-                "3",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=300,
-            check=False,
-            env=dict(os.environ, HOME=str(self.output_dir)),
-        )
-        frames = sorted(movie_dir.glob("frame*.png"))
-        if not frames:
-            self.skipTest("OpenGL rendering is unavailable: " + (completed.stdout + completed.stderr)[-2000:])
-
+        actual = render_frame(self.godot_binary, self.project_dir, self.output_dir, _CANVAS_WIDTH, _CANVAS_HEIGHT)
         expected = Image.new("RGBA", (_CANVAS_WIDTH, _CANVAS_HEIGHT), (0, 0, 0, 255))
         for case in _CASES:
             with Image.open(self.project_dir / "fonts" / f"{case.font}.png") as page:
@@ -941,13 +884,7 @@ class TestFontTextGodot(unittest.TestCase):
             with Image.open(self.project_dir / "fonts" / f"{transform_case.font}.png") as page:
                 atlas = page.convert("RGBA")
             rasterize_vertex_quads(expected, atlas, transform_case.vertex_quads(self.references[transform_case.font]))
-        with Image.open(frames[-1]) as frame:
-            actual = frame.convert("RGB")
-        self.assertEqual(actual.size, expected.size)
-        # Blending may round differently between drivers; a misplaced glyph
-        # differs by far more than a couple of levels.
-        worst = _max_channel_difference(actual, expected.convert("RGB"))
-        self.assertLessEqual(worst, 2, f"render differs from GameMaker by up to {worst} levels")
+        assert_font_pixels(self, actual, expected)
 
 
 if __name__ == "__main__":

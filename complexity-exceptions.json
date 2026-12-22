@@ -517,15 +517,6 @@
     },
     {
       "path": "src/conversion/fonts.py",
-      "function": "FontConverter._find_disk_font_files",
-      "measured_complexity": 16,
-      "ceiling": 16,
-      "reason": "Keep sorted scan/reverse child scheduling, no symlink directory traversal, cross-family validation and report callback order.",
-      "removal_action": "Extract entry classification/resolution and accepted font validation from DFS.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-bfa87cbeee92f17b"
-    },
-    {
-      "path": "src/conversion/fonts.py",
       "function": "FontConverter._process_font",
       "measured_complexity": 16,
       "ceiling": 16,
@@ -541,132 +532,6 @@
       "reason": "Preserve manifest self exception, auxiliary/unmanaged skipping before duplicate tracking, case-collision and shared-owner digest exceptions.",
       "removal_action": "Extract one canonical entry classification and current-entry validation.",
       "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-a516752c7a269a05"
-    },
-    {
-      "path": "src/conversion/gml_transpiler_parts/emitter.py",
-      "function": "_emit_descriptor_call",
-      "measured_complexity": 37,
-      "ceiling": 37,
-      "reason": "Keep arity first, base instance arguments before domain overrides and exact self/other/default placement.",
-      "removal_action": "Extract keyboard/method, callback-array, instance-domain and variadic groups.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-cc26607ae8eac241"
-    },
-    {
-      "path": "src/conversion/gml_transpiler_parts/emitter.py",
-      "function": "_emit_expression",
-      "measured_complexity": 34,
-      "ceiling": 34,
-      "reason": "Preserve child evaluation order, operator precedence and receiver/static binding.",
-      "removal_action": "Extract Call and FunctionLiteral emission.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-b04bcaba675ffa3a"
-    },
-    {
-      "path": "src/conversion/gml_transpiler_parts/emitter.py",
-      "function": "_emit_name",
-      "measured_complexity": 19,
-      "ceiling": 19,
-      "reason": "Preserve locals/static/asset-global precedence and resolve_asset_names=False checks.",
-      "removal_action": "Separate nonlocal builtin/legacy and instance resolution.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-ac0c1a7f90ca0a8f"
-    },
-    {
-      "path": "src/conversion/gml_transpiler_parts/enum_helpers.py",
-      "function": "_evaluate_enum_expression",
-      "measured_complexity": 19,
-      "ceiling": 19,
-      "reason": "Binary left then right still evaluates right when left is None; named calls stop at their first nonconstant argument.",
-      "removal_action": "Extract unary and named-call argument evaluation.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-5ff66ad16f1b49a6"
-    },
-    {
-      "path": "src/conversion/gml_transpiler_parts/enum_helpers.py",
-      "function": "_reject_enum_mutation_expression",
-      "measured_complexity": 21,
-      "ceiling": 21,
-      "reason": "Check forbidden mutation call before callee/arguments; do not start traversing previously ignored nodes.",
-      "removal_action": "Merge identical Struct/DSMap branches, then separate supported-child recursion.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-181c028b48470bc2"
-    },
-    {
-      "path": "src/conversion/gml_transpiler_parts/expression_parser.py",
-      "function": "_ExpressionParser._parse_postfix",
-      "measured_complexity": 16,
-      "ceiling": 16,
-      "reason": "Preserve match/consume order, omitted sentinels and source errors.",
-      "removal_action": "Extract call-argument and bracket-suffix readers.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-eda12c7a369b9618"
-    },
-    {
-      "path": "src/conversion/gml_transpiler_parts/expression_parser.py",
-      "function": "_ExpressionParser._parse_primary",
-      "measured_complexity": 26,
-      "ceiling": 26,
-      "reason": "Keep quoted/empty-key errors, parser cursor and original error positions.",
-      "removal_action": "Extract string and array/struct readers.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-590b832be1d76089"
-    },
-    {
-      "path": "src/conversion/gml_transpiler_parts/gml_function_dispatch.py",
-      "function": "_build_function_descriptors",
-      "measured_complexity": 49,
-      "ceiling": 49,
-      "reason": "Keep insertion order, duplicate collisions, final overrides and all public descriptor metadata.",
-      "removal_action": "Extract core-value, resource/instance and platform registration phases with typed table helper.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-08e62a3c55d23968"
-    },
-    {
-      "path": "src/conversion/gml_transpiler_parts/preprocessor.py",
-      "function": "preprocess_gml_source",
-      "measured_complexity": 21,
-      "ceiling": 21,
-      "reason": "Share only identical state logic; retain macro continuations, normalized output and first diagnostic.",
-      "removal_action": "Extract conditional frame transitions and active-directive handling.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-6403511a9bed2866"
-    },
-    {
-      "path": "src/conversion/gml_transpiler_parts/preprocessor.py",
-      "function": "preprocess_gml_source_preserving_layout",
-      "measured_complexity": 23,
-      "ceiling": 23,
-      "reason": "Retain exact offsets/newlines, macro continuations and distinct layout policy; avoid merging normalized-output semantics.",
-      "removal_action": "Extract conditional frame transitions and span blanking.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-5850f1ee7d7e600b"
-    },
-    {
-      "path": "src/conversion/gml_transpiler_parts/statements.py",
-      "function": "_assignment_target_reader_writer",
-      "measured_complexity": 20,
-      "ceiling": 20,
-      "reason": "Keep _record_instance_assignment stage, cached target/key order and closure captures.",
-      "removal_action": "Separate scoped/builtin resolution from collection/selector handling.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-352ef2975d8347cb"
-    },
-    {
-      "path": "src/conversion/gml_transpiler_parts/statements.py",
-      "function": "transpile_statement",
-      "measured_complexity": 122,
-      "ceiling": 122,
-      "reason": "Preserve finally capture, shared sets/counters, LHS-before-RHS, lazy nullish preludes and writeback; do not repair unrelated unreachable DS-list raise after DS-grid raise.",
-      "removal_action": "Extract control-flow/throw, delete, increment and assignment phases.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-3b9a5f8787d0afc0"
-    },
-    {
-      "path": "src/conversion/gml_transpiler_parts/tokens.py",
-      "function": "tokenize_gml_source",
-      "measured_complexity": 29,
-      "ceiling": 29,
-      "reason": "Outer cursor retains newline/operator order and unterminated-prefix location.",
-      "removal_action": "Extract string/numeric and dollar/hash prefix readers.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-2c8302b8062c3df5"
-    },
-    {
-      "path": "src/conversion/gml_transpiler_parts/utils.py",
-      "function": "split_assignment",
-      "measured_complexity": 16,
-      "ceiling": 16,
-      "reason": "Keep escapes/depth transitions/operator order and comparison filtering.",
-      "removal_action": "Extract quoted consumption or top-level operator recognition.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-3dc44b113d04833b"
     },
     {
       "path": "src/conversion/godot_validation.py",
@@ -831,20 +696,11 @@
       "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-2adab6ed547d1551"
     },
     {
-      "path": "src/conversion/notes.py",
-      "function": "NoteConverter._discover_notes",
-      "measured_complexity": 16,
-      "ceiling": 16,
-      "reason": "Retain sorted DFS/dedup, one resolved-entry map, metadata live read timing and symlink rejection before text copy.",
-      "removal_action": "Extract directory entry collection and note asset assembly.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-072cf50565558748"
-    },
-    {
       "path": "src/conversion/script_generator.py",
       "function": "generate_script_content",
       "measured_complexity": 29,
       "ceiling": 29,
-      "reason": "Keep plugin callbacks/order, dedup/default body merging, inherited runtime declarations and sprite\u2192object\u2192draw wrapper sequencing.",
+      "reason": "Keep plugin callbacks/order, dedup/default body merging, inherited runtime declarations and sprite→object→draw wrapper sequencing.",
       "removal_action": "Extract event/binding collection, runtime prelude and per-function body wrapping.",
       "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-e47f1faeb860c46f"
     },
@@ -856,15 +712,6 @@
       "reason": "Keep comment/directive-before-identifier order, line_has_code, backslash continuation, exponent signs, escapes and unterminated-comment issue location.",
       "removal_action": "Extract directive, number and quoted-string readers while the outer cursor owns locations.",
       "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-6e61b6ef9443eb31"
-    },
-    {
-      "path": "src/conversion/shaders.py",
-      "function": "ShaderConverter._disk_shader_assets",
-      "measured_complexity": 22,
-      "ceiling": 22,
-      "reason": "Keep sorted DFS/source containment, expected YY name, read YY then live subfolder reread, same-directory stage ownership and first-stage authority.",
-      "removal_action": "Extract directory scan/classification and asset builder merging.",
-      "tracking_url": "docs/COMPLEXITY_REMOVAL_PLAN.md#fn-75a9e24c9c9bb67a"
     },
     {
       "path": "src/conversion/sprites.py",

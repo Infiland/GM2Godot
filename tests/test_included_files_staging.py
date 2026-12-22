@@ -11,7 +11,6 @@ if (PROJECT_ROOT := os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     sys.path.insert(0, PROJECT_ROOT)
 
 from src.conversion import included_files as included_files_module
-from src.conversion.conversion_outcome import ConversionCounts
 from src.conversion.included_files_parts import (
     constants as _included_constants,
     file_publication as _included_file_publication,
@@ -22,6 +21,7 @@ from src.conversion.included_files_parts import (
     staging as _included_staging,
 )
 from tests import included_files_support as _included_support
+from tests.converter_test_support import assert_resource_counts
 
 
 class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedRootFixture):
@@ -316,12 +316,7 @@ class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedR
             self.assertEqual(self._pair_snapshot(), previous_pair)
             self.assertTrue(os.path.islink(stage_link or ""))
             self.assertTrue(os.path.isdir(moved_stage))
-            self.assertEqual(
-                converter.conversion_step_result(
-                    finalize_unfinished_as=None,
-                ).resources,
-                ConversionCounts(requested=1, executed=1, failed=1),
-            )
+            assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
         finally:
             if stage_link is not None and os.path.islink(stage_link):
                 os.unlink(stage_link)

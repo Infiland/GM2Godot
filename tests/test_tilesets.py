@@ -27,6 +27,12 @@ from src.conversion.tileset_metadata import (
     parse_gamemaker_tileset_metadata,
 )
 from src.conversion.tilesets import TileSetConverter, TilesetData
+from tests.converter_test_support import (
+    ProjectBoundaryCase,
+    ProjectDirectoryCase,
+    assert_resource_counts,
+    diagnostics_for,
+)
 
 
 def _make_tileset_yy_content(name: str, sprite_name: str, tile_width: int = 16, tile_height: int = 16,
@@ -103,13 +109,11 @@ def _make_sprite_for_tileset(gm_dir: str, sprite_name: str, width: int = 64, hei
     img.save(os.path.join(layer_dir, layer_guid + ".png"), "PNG")
 
 
-class TestTileSetConverterBasic(unittest.TestCase):
+class TestTileSetConverterBasic(ProjectDirectoryCase):
     """Test TileSetConverter with a minimal fake GameMaker project."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         # Create a tileset that references a sprite
         tileset_dir = os.path.join(self.gm_dir, "tilesets", "ts_ground")
@@ -123,17 +127,8 @@ class TestTileSetConverterBasic(unittest.TestCase):
         # Create the referenced sprite
         _make_sprite_for_tileset(self.gm_dir, "s_ground", width=64, height=64)
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self):
-        return TileSetConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(TileSetConverter)
 
     def test_converts_tileset_to_godot_dir(self):
         converter = self._make_converter()
@@ -213,17 +208,8 @@ class TestTileSetConverterBasic(unittest.TestCase):
                         "Expected PNG image to be copied to tileset output dir")
 
 
-class TestTileSetSourceGridAtlas(unittest.TestCase):
+class TestTileSetSourceGridAtlas(ProjectDirectoryCase):
     """GameMaker's tile N is cell N of the source sprite's grid, tile 0 being the empty top-left cell."""
-
-    def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _convert(
         self, width: int, height: int, *, tile_count: int, out_columns: int,
@@ -237,12 +223,7 @@ class TestTileSetSourceGridAtlas(unittest.TestCase):
                 tilexoff=tilexoff, tileyoff=tileyoff, tilehsep=tilehsep, tilevsep=tilevsep,
             ))
         _make_sprite_for_tileset(self.gm_dir, "s_ground", width=width, height=height)
-        TileSetConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda message: self.logs.append(message),
-            progress_callback=lambda value: None,
-            conversion_running=lambda: True,
-        ).convert_all()
+        self.make_converter(TileSetConverter).convert_all()
         with open(os.path.join(self.godot_dir, "tilesets", "ts_ground", "ts_ground.tres"), encoding="utf-8") as stream:
             return stream.read()
 
@@ -294,12 +275,7 @@ class TestTileSetSourceGridAtlas(unittest.TestCase):
                 if name.endswith(".png"):
                     with open(os.path.join(root, name), "wb") as image:
                         image.write(b"not a png")
-        TileSetConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda message: self.logs.append(message),
-            progress_callback=lambda value: None,
-            conversion_running=lambda: True,
-        ).convert_all()
+        self.make_converter(TileSetConverter).convert_all()
         with open(os.path.join(self.godot_dir, "tilesets", "ts_ground", "ts_ground.tres"), encoding="utf-8") as stream:
             content = stream.read()
 
@@ -307,26 +283,12 @@ class TestTileSetSourceGridAtlas(unittest.TestCase):
         self.assertNotIn("gamemaker_tileset_source_columns", content)
 
 
-class TestTileSetConverterEmpty(unittest.TestCase):
+class TestTileSetConverterEmpty(ProjectDirectoryCase):
     """Edge cases: missing tilesets dir and missing sprites."""
-
-    def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def test_empty_tilesets_no_crash(self):
         """No tilesets directory at all should log an error and not crash."""
-        converter = TileSetConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(TileSetConverter)
         converter.convert_all()  # should not raise
 
         self.assertTrue(len(self.logs) > 0,
@@ -340,12 +302,7 @@ class TestTileSetConverterEmpty(unittest.TestCase):
         with open(os.path.join(tileset_dir, "ts_broken.yy"), "w") as f:
             f.write(yy_content)
 
-        converter = TileSetConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(TileSetConverter)
         converter.convert_all()  # should not raise
 
         # The .tres file should NOT be created since the sprite is missing
@@ -354,22 +311,12 @@ class TestTileSetConverterEmpty(unittest.TestCase):
                          "Should not generate .tres when sprite is missing")
 
 
-class TestParseTilesetYY(unittest.TestCase):
+class TestParseTilesetYY(ProjectDirectoryCase):
     """Test _parse_tileset_yy directly."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.converter = TileSetConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: None,
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
+        super().setUp()
+        self.converter = self.make_converter(TileSetConverter, log_callback=lambda msg: None)
 
     def _write_tileset_yy(self, tileset_name: str, content: str) -> None:
         tileset_dir = os.path.join(self.gm_dir, "tilesets", tileset_name)
@@ -448,31 +395,17 @@ class TestParseTilesetYY(unittest.TestCase):
         self.assertIn('metadata/gamemaker_tileset_collisions = [{"tileId": 1', tres)
 
 
-class TestTileSetSourceContainment(unittest.TestCase):
+class TestTileSetSourceContainment(ProjectBoundaryCase):
     FRAME_GUID = "aaaaaaaa-0000-0000-0000-000000000001"
     LAYER_GUID = "bbbbbbbb-0000-0000-0000-000000000001"
 
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.outside_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         self.diagnostics = DiagnosticCollector()
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-        shutil.rmtree(self.outside_dir)
-
     def _make_converter(self) -> TileSetConverter:
-        return TileSetConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=self.diagnostics,
+        return self.make_converter(
+            TileSetConverter, log_callback=self.logs.append, max_workers=1, diagnostics=self.diagnostics,
         )
 
     def _write_json(self, path: str, value: object) -> None:
@@ -659,17 +592,7 @@ class TestTileSetSourceContainment(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=1,
-                completed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=1, completed=1, skipped=1)
         self.assertTrue(
             os.path.isfile(
                 os.path.join(
@@ -680,11 +603,7 @@ class TestTileSetSourceContainment(unittest.TestCase):
                 )
             )
         )
-        unavailable = [
-            diagnostic
-            for diagnostic in self.diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-TILESET-SOURCE-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(self.diagnostics, "GM2GD-TILESET-SOURCE-UNAVAILABLE")
         self.assertEqual(len(unavailable), 1, unavailable)
         self.assertEqual(unavailable[0].resource, "ts_missing")
         self.assertEqual(unavailable[0].source_path, "MixedTilesets.yyp")
@@ -749,22 +668,13 @@ class TestTileSetSourceContainment(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=2, skipped=2),
-        )
+        assert_resource_counts(self, converter, requested=2, skipped=2)
         self.assertFalse(
             os.path.exists(
                 os.path.join(self.godot_dir, "tilesets", orphan_name)
             )
         )
-        unavailable = [
-            diagnostic
-            for diagnostic in self.diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-TILESET-SOURCE-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(self.diagnostics, "GM2GD-TILESET-SOURCE-UNAVAILABLE")
         self.assertEqual(
             {diagnostic.resource for diagnostic in unavailable},
             {"ts_rejected", "ts_cross_family"},
@@ -780,11 +690,7 @@ class TestTileSetSourceContainment(unittest.TestCase):
         )
 
     def _source_path_rejections(self):
-        return [
-            diagnostic
-            for diagnostic in self.diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        return diagnostics_for(self.diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
 
     def test_declared_tileset_and_sprite_paths_override_name_reconstruction(self) -> None:
         declared_tileset = os.path.join(
@@ -1633,13 +1539,11 @@ class TestTileSetSourceContainment(unittest.TestCase):
         )
 
 
-class TestTileSetConverterSubfolders(unittest.TestCase):
+class TestTileSetConverterSubfolders(ProjectDirectoryCase):
     """Test that tilesets respect GameMaker's folder hierarchy."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         tileset_dir = os.path.join(self.gm_dir, "tilesets", "ts_terrain")
         os.makedirs(tileset_dir)
@@ -1652,17 +1556,8 @@ class TestTileSetConverterSubfolders(unittest.TestCase):
 
         _make_sprite_for_tileset(self.gm_dir, "s_terrain", width=64, height=64)
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_tileset_in_subfolder(self):
-        converter = TileSetConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(TileSetConverter)
         converter.convert_all()
 
         tres_path = os.path.join(self.godot_dir, "tilesets", "world", "ts_terrain", "ts_terrain.tres")
@@ -1670,12 +1565,7 @@ class TestTileSetConverterSubfolders(unittest.TestCase):
                         f"Expected tileset at {tres_path}")
 
     def test_tileset_tres_has_subfolder_res_path(self):
-        converter = TileSetConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(TileSetConverter)
         converter.convert_all()
 
         tres_path = os.path.join(self.godot_dir, "tilesets", "world", "ts_terrain", "ts_terrain.tres")
@@ -1759,14 +1649,12 @@ class TestTileSetGeneratedPathCollisions(unittest.TestCase):
             shutil.rmtree(godot_dir)
 
 
-class TestTypedTilesetMetadataIntegration(unittest.TestCase):
+class TestTypedTilesetMetadataIntegration(ProjectDirectoryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
+        super().setUp()
         self.relative_source = "tilesets/declared/renamed.yy"
         self.yy_path = os.path.join(self.gm_dir, *self.relative_source.split("/"))
         os.makedirs(os.path.dirname(self.yy_path))
-        self.logs: list[str] = []
         self.diagnostics = DiagnosticCollector()
         self.converter = TileSetConverter(
             self.gm_dir,
@@ -1775,10 +1663,6 @@ class TestTypedTilesetMetadataIntegration(unittest.TestCase):
             conversion_running=lambda: True,
             diagnostics=self.diagnostics,
         )
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _write_data(self, value: JsonValue) -> None:
         with open(self.yy_path, "w", encoding="utf-8") as source_file:
@@ -2116,11 +2000,9 @@ class TestTypedTilesetMetadataIntegration(unittest.TestCase):
                     self.assertEqual(output_file.read(), source_file.read())
 
 
-class TestTypedSpriteAtlasAcquisition(unittest.TestCase):
+class TestTypedSpriteAtlasAcquisition(ProjectDirectoryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         self.diagnostics = DiagnosticCollector()
         self.converter = TileSetConverter(self.gm_dir, self.godot_dir, log_callback=self.logs.append,
                                           conversion_running=lambda: True, diagnostics=self.diagnostics)
@@ -2129,10 +2011,6 @@ class TestTypedSpriteAtlasAcquisition(unittest.TestCase):
         self.image_path = os.path.join(os.path.dirname(self.sprite_path), "layers", "frame", "chosen.png")
         os.makedirs(os.path.dirname(self.image_path))
         Image.new("RGBA", (16, 16), "red").save(self.image_path)
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _write_atlas(self, source: str) -> None:
         with open(self.sprite_path, "w", encoding="utf-8") as stream:

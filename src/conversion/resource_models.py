@@ -3,13 +3,14 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field
-from typing import Literal, TypedDict
+from typing import Literal, Protocol, TypedDict
 
 from src.conversion.font_metadata import (
     GameMakerFontMetadata,
     parse_gamemaker_font_metadata,
 )
 from src.conversion.gamemaker_json import (
+    GameMakerJsonDocument,
     decode_gamemaker_json,
     decode_gamemaker_json as decode_gamemaker_font_json,
     decode_gamemaker_json as decode_gamemaker_resource_json,
@@ -207,54 +208,6 @@ class GameMakerResourceModels:
     diagnostics: tuple[ResourceModelDiagnostic, ...] = ()
 
 
-def _empty_sprite_models() -> list[SpriteModel]:
-    return []
-
-
-def _empty_sound_models() -> list[SoundModel]:
-    return []
-
-
-def _empty_font_models() -> list[FontModel]:
-    return []
-
-
-def _empty_object_models() -> list[ObjectModel]:
-    return []
-
-
-def _empty_room_models() -> list[RoomModel]:
-    return []
-
-
-def _empty_script_models() -> list[ScriptModel]:
-    return []
-
-
-def _empty_shader_models() -> list[ShaderModel]:
-    return []
-
-
-def _empty_tileset_models() -> list[TileSetModel]:
-    return []
-
-
-def _empty_path_models() -> list[PathModel]:
-    return []
-
-
-def _empty_sequence_models() -> list[SequenceModel]:
-    return []
-
-
-def _empty_timeline_models() -> list[TimelineModel]:
-    return []
-
-
-def _empty_resource_models() -> list[ResourceModel]:
-    return []
-
-
 def parse_gamemaker_resource_models(gm_project_path: str) -> GameMakerResourceModels:
     """Parse typed resource metadata without writing Godot output files."""
     manifest = load_gamemaker_project_manifest(gm_project_path)
@@ -298,18 +251,18 @@ def parse_gamemaker_resource_models(gm_project_path: str) -> GameMakerResourceMo
 
 @dataclass
 class _ParsedResourceModelBuckets:
-    sprites: list[SpriteModel] = field(default_factory=_empty_sprite_models)
-    sounds: list[SoundModel] = field(default_factory=_empty_sound_models)
-    fonts: list[FontModel] = field(default_factory=_empty_font_models)
-    objects: list[ObjectModel] = field(default_factory=_empty_object_models)
-    rooms: list[RoomModel] = field(default_factory=_empty_room_models)
-    scripts: list[ScriptModel] = field(default_factory=_empty_script_models)
-    shaders: list[ShaderModel] = field(default_factory=_empty_shader_models)
-    tilesets: list[TileSetModel] = field(default_factory=_empty_tileset_models)
-    paths: list[PathModel] = field(default_factory=_empty_path_models)
-    sequences: list[SequenceModel] = field(default_factory=_empty_sequence_models)
-    timelines: list[TimelineModel] = field(default_factory=_empty_timeline_models)
-    other_resources: list[ResourceModel] = field(default_factory=_empty_resource_models)
+    sprites: list[SpriteModel] = field(default_factory=list[SpriteModel])
+    sounds: list[SoundModel] = field(default_factory=list[SoundModel])
+    fonts: list[FontModel] = field(default_factory=list[FontModel])
+    objects: list[ObjectModel] = field(default_factory=list[ObjectModel])
+    rooms: list[RoomModel] = field(default_factory=list[RoomModel])
+    scripts: list[ScriptModel] = field(default_factory=list[ScriptModel])
+    shaders: list[ShaderModel] = field(default_factory=list[ShaderModel])
+    tilesets: list[TileSetModel] = field(default_factory=list[TileSetModel])
+    paths: list[PathModel] = field(default_factory=list[PathModel])
+    sequences: list[SequenceModel] = field(default_factory=list[SequenceModel])
+    timelines: list[TimelineModel] = field(default_factory=list[TimelineModel])
+    other_resources: list[ResourceModel] = field(default_factory=list[ResourceModel])
 
     def add(self, model: ResourceModel) -> None:
         if isinstance(model, SpriteModel):
@@ -372,15 +325,17 @@ def _parse_resource_model(
             ),
         )
     yy_path = resolved_yy.filesystem_path
-    if reference.kind == "paths":
-        return _parse_path_resource_model(reference, yy_path, resolved_yy.source_path)
-    if reference.kind == "fonts":
-        return _parse_font_resource_model(reference, yy_path, resolved_yy.source_path)
-    if reference.kind == "sounds":
-        return _parse_sound_resource_model(reference, yy_path, resolved_yy.source_path)
-    if reference.kind == "tilesets":
-        return _parse_tileset_resource_model(reference, yy_path, resolved_yy.source_path)
-    raw_data = _read_lenient_json_file(yy_path)
+    kind = reference.kind
+    # Resolve the per-kind decoder at read time. Only acquisition failures
+    # become missing-resource diagnostics. Projection errors must propagate.
+    decoders = {
+        "paths": decode_gamemaker_json,
+        "fonts": decode_gamemaker_font_json,
+        "sounds": decode_gamemaker_sound_json,
+        "tilesets": decode_gamemaker_tileset_json,
+    }
+    decoder = decoders.get(kind)
+    raw_data = _read_lenient_json_file(yy_path) if decoder is None else _read_json_object(yy_path, decoder)
     if raw_data is None:
         return None, (
             ResourceModelDiagnostic(
@@ -393,13 +348,10 @@ def _parse_resource_model(
             ),
         )
 
-    base = _base_kwargs(
-        reference,
-        yy_path,
-        resolved_yy.source_path,
-        raw_data,
-    )
-    kind = reference.kind
+    if decoder is not None:
+        return _metadata_model(reference, yy_path, resolved_yy.source_path, raw_data), ()
+
+    base = _base_kwargs(reference, yy_path, resolved_yy.source_path, raw_data)
     if kind == "sprites":
         metadata = parse_gamemaker_sprite_metadata(raw_data, source_context=yy_path)
         return SpriteModel(
@@ -475,221 +427,46 @@ def _parse_resource_model(
     return ResourceModel(**base), ()
 
 
-def _parse_tileset_resource_model(
-    reference: ProjectResourceReference,
-    yy_path: str,
-    source_path: str,
-) -> tuple[TileSetModel | None, tuple[ResourceModelDiagnostic, ...]]:
-    raw_data = _read_tileset_json_file(yy_path)
-    if raw_data is None:
-        return None, (
-            ResourceModelDiagnostic(
-                severity="warning",
-                code="GM2GD-RESOURCE-YY-MISSING",
-                message=f"Could not parse GameMaker resource .yy: {yy_path}",
-                source_path=yy_path,
-                resource_name=reference.name,
-                resource_kind=reference.kind,
-            ),
+def _resource_subfolder(parent_path: str) -> str:
+    path = parent_path.removeprefix("folders/").removesuffix(".yy")
+    _, separator, subfolder = path.partition("/")
+    return generated_subfolder_path(subfolder) if separator else ""
+
+
+# Each leaf projects its own parent path before converting summary fields.
+_font_subfolder = _sound_subfolder = _tileset_subfolder = _path_subfolder = _resource_subfolder
+
+
+def _metadata_model(
+    reference: ProjectResourceReference, yy_path: str, source_path: str, raw_data: JsonObject,
+) -> ResourceModel:
+    def fields(subfolder: str, data: JsonObject) -> _ResourceModelConstructor:
+        return _resource_fields(reference, yy_path, source_path, subfolder, data)
+
+    if reference.kind == "tilesets":
+        tileset = parse_gamemaker_tileset_metadata(raw_data, source_context=yy_path)
+        return TileSetModel(
+            **fields(_tileset_subfolder(tileset.parent_path), tileset.raw_data),
+            sprite_name=tileset.sprite_name, tile_width=tileset.tile_width, tile_height=tileset.tile_height,
+            metadata=tileset,
         )
-    metadata = parse_gamemaker_tileset_metadata(raw_data, source_context=yy_path)
-    return TileSetModel(
-        name=reference.name,
-        kind=reference.kind,
-        resource_type=reference.resource_type,
-        yy_path=yy_path,
-        yyp_path=source_path,
-        order=reference.order,
-        subfolder=_tileset_subfolder(metadata.parent_path),
-        raw_data=metadata.raw_data,
-        sprite_name=metadata.sprite_name,
-        tile_width=metadata.tile_width,
-        tile_height=metadata.tile_height,
-        metadata=metadata,
-    ), ()
-
-
-def _read_tileset_json_file(path: str) -> JsonObject | None:
-    try:
-        with open(path, "r", encoding="utf-8") as file:
-            source = file.read()
-        data = decode_gamemaker_tileset_json(source, source_path=path).value
-        return data if isinstance(data, dict) else None
-    except (OSError, json.JSONDecodeError, TypeError, ValueError):
-        return None
-
-
-def _tileset_subfolder(parent_path: str) -> str:
-    if parent_path.startswith("folders/"):
-        parent_path = parent_path[len("folders/"):]
-    if parent_path.endswith(".yy"):
-        parent_path = parent_path[:-len(".yy")]
-    parts = parent_path.split("/")
-    if len(parts) <= 1:
-        return ""
-    return generated_subfolder_path("/".join(parts[1:]))
-
-
-def _parse_sound_resource_model(
-    reference: ProjectResourceReference,
-    yy_path: str,
-    source_path: str,
-) -> tuple[SoundModel | None, tuple[ResourceModelDiagnostic, ...]]:
-    raw_data = _read_sound_json_file(yy_path)
-    if raw_data is None:
-        return None, (
-            ResourceModelDiagnostic(
-                severity="warning",
-                code="GM2GD-RESOURCE-YY-MISSING",
-                message=f"Could not parse GameMaker resource .yy: {yy_path}",
-                source_path=yy_path,
-                resource_name=reference.name,
-                resource_kind=reference.kind,
-            ),
+    if reference.kind == "sounds":
+        sound = parse_gamemaker_sound_metadata(raw_data, source_context=yy_path)
+        return SoundModel(
+            **fields(_sound_subfolder(sound.parent_path), sound.raw_data),
+            sound_file=sound.sound_file, audio_group=sound.audio_group, metadata=sound,
         )
-    metadata = parse_gamemaker_sound_metadata(raw_data, source_context=yy_path)
-    return SoundModel(
-        name=reference.name,
-        kind=reference.kind,
-        resource_type=reference.resource_type,
-        yy_path=yy_path,
-        yyp_path=source_path,
-        order=reference.order,
-        subfolder=_sound_subfolder(metadata.parent_path),
-        raw_data=metadata.raw_data,
-        sound_file=metadata.sound_file,
-        audio_group=metadata.audio_group,
-        metadata=metadata,
-    ), ()
-
-
-def _read_sound_json_file(path: str) -> JsonObject | None:
-    try:
-        with open(path, "r", encoding="utf-8") as file:
-            source = file.read()
-        data = decode_gamemaker_sound_json(source, source_path=path).value
-        return data if isinstance(data, dict) else None
-    except (OSError, json.JSONDecodeError, TypeError, ValueError):
-        return None
-
-
-def _sound_subfolder(parent_path: str) -> str:
-    if parent_path.startswith("folders/"):
-        parent_path = parent_path[len("folders/"):]
-    if parent_path.endswith(".yy"):
-        parent_path = parent_path[:-len(".yy")]
-    parts = parent_path.split("/")
-    if len(parts) <= 1:
-        return ""
-    return generated_subfolder_path("/".join(parts[1:]))
-
-
-def _parse_font_resource_model(
-    reference: ProjectResourceReference,
-    yy_path: str,
-    source_path: str,
-) -> tuple[FontModel | None, tuple[ResourceModelDiagnostic, ...]]:
-    raw_data = _read_font_json_file(yy_path)
-    if raw_data is None:
-        return None, (
-            ResourceModelDiagnostic(
-                severity="warning",
-                code="GM2GD-RESOURCE-YY-MISSING",
-                message=f"Could not parse GameMaker resource .yy: {yy_path}",
-                source_path=yy_path,
-                resource_name=reference.name,
-                resource_kind=reference.kind,
-            ),
+    if reference.kind == "fonts":
+        font = parse_gamemaker_font_metadata(raw_data, source_context=yy_path)
+        return FontModel(
+            **fields(_font_subfolder(font.parent_path), font.raw_data),
+            font_name=font.font_name, size=float(font.size_number), metadata=font,
         )
-    metadata = parse_gamemaker_font_metadata(raw_data, source_context=yy_path)
-    return FontModel(
-        name=reference.name,
-        kind=reference.kind,
-        resource_type=reference.resource_type,
-        yy_path=yy_path,
-        yyp_path=source_path,
-        order=reference.order,
-        subfolder=_font_subfolder(metadata.parent_path),
-        raw_data=metadata.raw_data,
-        font_name=metadata.font_name,
-        size=float(metadata.size_number),
-        metadata=metadata,
-    ), ()
-
-
-def _read_font_json_file(path: str) -> JsonObject | None:
-    try:
-        with open(path, "r", encoding="utf-8") as file:
-            source = file.read()
-        data = decode_gamemaker_font_json(source, source_path=path).value
-        return data if isinstance(data, dict) else None
-    except (OSError, json.JSONDecodeError, TypeError, ValueError):
-        return None
-
-
-def _font_subfolder(parent_path: str) -> str:
-    if parent_path.startswith("folders/"):
-        parent_path = parent_path[len("folders/"):]
-    if parent_path.endswith(".yy"):
-        parent_path = parent_path[:-len(".yy")]
-    parts = parent_path.split("/")
-    if len(parts) <= 1:
-        return ""
-    return generated_subfolder_path("/".join(parts[1:]))
-
-
-def _parse_path_resource_model(
-    reference: ProjectResourceReference,
-    yy_path: str,
-    source_path: str,
-) -> tuple[PathModel | None, tuple[ResourceModelDiagnostic, ...]]:
-    raw_data = _read_path_json_file(yy_path)
-    if raw_data is None:
-        return None, (
-            ResourceModelDiagnostic(
-                severity="warning",
-                code="GM2GD-RESOURCE-YY-MISSING",
-                message=f"Could not parse GameMaker resource .yy: {yy_path}",
-                source_path=yy_path,
-                resource_name=reference.name,
-                resource_kind=reference.kind,
-            ),
-        )
-    metadata = parse_gamemaker_path_metadata(raw_data, source_path=yy_path)
+    path = parse_gamemaker_path_metadata(raw_data, source_path=yy_path)
     return PathModel(
-        name=reference.name,
-        kind=reference.kind,
-        resource_type=reference.resource_type,
-        yy_path=yy_path,
-        yyp_path=source_path,
-        order=reference.order,
-        subfolder=_path_subfolder(metadata.parent_path),
-        raw_data=metadata.raw_data,
-        point_count=len(metadata.points),
-        closed=metadata.closed,
-        metadata=metadata,
-    ), ()
-
-
-def _read_path_json_file(path: str) -> JsonObject | None:
-    try:
-        with open(path, "r", encoding="utf-8") as file:
-            source = file.read()
-        data = decode_gamemaker_json(source, source_path=path).value
-        return data if isinstance(data, dict) else None
-    except (OSError, json.JSONDecodeError, TypeError, ValueError):
-        return None
-
-
-def _path_subfolder(parent_path: str) -> str:
-    if parent_path.startswith("folders/"):
-        parent_path = parent_path[len("folders/"):]
-    if parent_path.endswith(".yy"):
-        parent_path = parent_path[:-len(".yy")]
-    parts = parent_path.split("/")
-    if len(parts) <= 1:
-        return ""
-    return generated_subfolder_path("/".join(parts[1:]))
+        **fields(_path_subfolder(path.parent_path), path.raw_data),
+        point_count=len(path.points), closed=path.closed, metadata=path,
+    )
 
 
 class _ResourceModelConstructor(TypedDict):
@@ -709,6 +486,12 @@ def _base_kwargs(
     yyp_path: str,
     raw_data: JsonObject,
 ) -> _ResourceModelConstructor:
+    return _resource_fields(reference, yy_path, yyp_path, _subfolder_from_raw_data(raw_data), raw_data)
+
+
+def _resource_fields(
+    reference: ProjectResourceReference, yy_path: str, yyp_path: str, subfolder: str, raw_data: JsonObject,
+) -> _ResourceModelConstructor:
     return {
         "name": reference.name,
         "kind": reference.kind,
@@ -716,16 +499,24 @@ def _base_kwargs(
         "yy_path": yy_path,
         "yyp_path": yyp_path,
         "order": reference.order,
-        "subfolder": _subfolder_from_raw_data(raw_data),
+        "subfolder": subfolder,
         "raw_data": raw_data,
     }
 
 
+class _Decoder(Protocol):
+    def __call__(self, source: str, *, source_path: str) -> GameMakerJsonDocument: ...
+
+
 def _read_lenient_json_file(path: str) -> JsonObject | None:
+    return _read_json_object(path, decode_gamemaker_resource_json)
+
+
+def _read_json_object(path: str, decode: _Decoder) -> JsonObject | None:
     try:
         with open(path, "r", encoding="utf-8") as file:
             source = file.read()
-        data = decode_gamemaker_resource_json(source, source_path=path).value
+        data = decode(source, source_path=path).value
         return data if isinstance(data, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
@@ -733,17 +524,7 @@ def _read_lenient_json_file(path: str) -> JsonObject | None:
 
 def _subfolder_from_raw_data(raw_data: JsonObject) -> str:
     metadata = parse_gamemaker_resource_parent_metadata(raw_data)
-    if not metadata.has_parent_path:
-        return ""
-    parent_path = metadata.parent_path
-    if parent_path.startswith("folders/"):
-        parent_path = parent_path[len("folders/"):]
-    if parent_path.endswith(".yy"):
-        parent_path = parent_path[:-len(".yy")]
-    parts = parent_path.split("/")
-    if len(parts) <= 1:
-        return ""
-    return generated_subfolder_path("/".join(parts[1:]))
+    return _resource_subfolder(metadata.parent_path) if metadata.has_parent_path else ""
 
 
 def _parse_room_layers(room_name: str, raw_layers: JsonValue) -> tuple[RoomLayerModel, ...]:

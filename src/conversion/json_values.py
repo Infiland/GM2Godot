@@ -137,3 +137,58 @@ def validate_json_value(
     # Every reachable native key and value is now proven. This is the sole
     # narrowing cast at the object-to-recursive-JSON boundary.
     return cast(JsonValue, value)
+
+
+def json_objects(value: JsonValue) -> list[JsonObject]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
+def named_object_reference(value: JsonValue) -> str | None:
+    if not isinstance(value, dict):
+        return None
+    name = value.get("name")
+    return name if isinstance(name, str) and name else None
+
+
+def empty_json_object() -> JsonObject:
+    return {}
+
+
+# Legacy consumers coerce only after validation and field capture. A malformed
+# number can be fatal in one projection and use a default in the registry.
+def coerce_json_int(value: JsonValue) -> int:
+    if isinstance(value, (str, int, float)):
+        return int(value)
+    raise TypeError(
+        f"int() argument must be a string, a bytes-like object or a real number, not '{type(value).__name__}'"
+    )
+
+
+def coerce_json_float(value: JsonValue) -> float:
+    if isinstance(value, (str, int, float)):
+        return float(value)
+    raise TypeError(f"float() argument must be a string or a real number, not '{type(value).__name__}'")
+
+
+def json_int_or(value: JsonValue, default: int) -> int:
+    try:
+        return coerce_json_int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def json_float_or(value: JsonValue, default: float = 0.0) -> float:
+    try:
+        return coerce_json_float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def layout_integer(value: JsonValue) -> int:
+    """Room and tile layout fields also accept decimal strings, truncating toward zero."""
+    try:
+        return int(coerce_json_float(value))
+    except (TypeError, ValueError):
+        return 0

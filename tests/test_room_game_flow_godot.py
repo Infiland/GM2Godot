@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import os
-import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -10,7 +8,8 @@ from pathlib import Path
 from src.conversion.gml_runtime import write_gml_runtime
 from src.conversion.rooms import render_room_runtime_script
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
+    require_smoke_godot,
+    run_logged_scene,
     write_fixture_text as _write_text,
 )
 
@@ -192,9 +191,7 @@ def _write_scripts(project_dir: Path) -> None:
 
 class TestRoomGameFlowGodotSmoke(unittest.TestCase):
     def test_room_runtime_updates_view_follow_and_scrolling_background(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         with tempfile.TemporaryDirectory() as tmpdir:
             project_dir = Path(tmpdir)
@@ -309,36 +306,14 @@ class TestRoomGameFlowGodotSmoke(unittest.TestCase):
                 ),
             )
 
-            godot_env = dict(os.environ)
-            godot_env["HOME"] = str(project_dir)
-            result = subprocess.run(
-                [
-                    godot_binary,
-                    "--headless",
-                    "--log-file",
-                    str(project_dir / "godot.log"),
-                    "--path",
-                    str(project_dir),
-                    "--scene",
-                    "res://rooms/r_one/r_one.tscn",
-                    "--quit-after",
-                    "10",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-                env=godot_env,
-            )
+            result = run_logged_scene(godot_binary, project_dir, scene="res://rooms/r_one/r_one.tscn")
             output = result.stdout + result.stderr
 
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("ROOM_RUNTIME_BEHAVIOR_SMOKE_OK", output)
 
     def test_room_creation_code_lifecycle_trace_order(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         with tempfile.TemporaryDirectory() as tmpdir:
             project_dir = Path(tmpdir)
@@ -435,36 +410,14 @@ class TestRoomGameFlowGodotSmoke(unittest.TestCase):
                 ),
             )
 
-            godot_env = dict(os.environ)
-            godot_env["HOME"] = str(project_dir)
-            result = subprocess.run(
-                [
-                    godot_binary,
-                    "--headless",
-                    "--log-file",
-                    str(project_dir / "godot.log"),
-                    "--path",
-                    str(project_dir),
-                    "--scene",
-                    "res://rooms/r_one/r_one.tscn",
-                    "--quit-after",
-                    "10",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-                env=godot_env,
-            )
+            result = run_logged_scene(godot_binary, project_dir, scene="res://rooms/r_one/r_one.tscn")
             output = result.stdout + result.stderr
 
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("ROOM_CREATION_LIFECYCLE_TRACE_OK", output)
 
     def test_room_runtime_transitions_lifecycle_and_persistent_nodes(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         with tempfile.TemporaryDirectory() as tmpdir:
             project_dir = Path(tmpdir)
@@ -504,26 +457,8 @@ class TestRoomGameFlowGodotSmoke(unittest.TestCase):
                 _room_scene("r_two", 640, 360),
             )
 
-            godot_env = dict(os.environ)
-            godot_env["HOME"] = str(project_dir)
-            result = subprocess.run(
-                [
-                    godot_binary,
-                    "--headless",
-                    "--log-file",
-                    str(project_dir / "godot.log"),
-                    "--path",
-                    str(project_dir),
-                    "--scene",
-                    "res://rooms/r_one/r_one.tscn",
-                    "--quit-after",
-                    "400",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
-                env=godot_env,
+            result = run_logged_scene(
+                godot_binary, project_dir, scene="res://rooms/r_one/r_one.tscn", quit_after=400, timeout=60,
             )
             output = result.stdout + result.stderr
 

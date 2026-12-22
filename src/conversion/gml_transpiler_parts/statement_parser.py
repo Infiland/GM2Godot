@@ -1,13 +1,11 @@
-# pyright: reportUnusedFunction=false, reportUnusedClass=false
 from __future__ import annotations
 
 import json
-from collections.abc import Collection
 from contextvars import ContextVar
-from dataclasses import dataclass, field
-from typing import Final, Iterable, Mapping, MutableMapping, MutableSet
+from dataclasses import dataclass, field, replace
+from typing import Final, MutableMapping
 
-from .constants import ASSIGNMENT_OPERATORS, BINARY_PRECEDENCE, EOF
+from .constants import ASSIGNMENT_OPERATORS, BINARY_PRECEDENCE
 from .expression_api import (
     emit_instance_keyword_argument,
     evaluate_enum_value_tokens,
@@ -27,9 +25,8 @@ from .lexical_api import (
     sanitize_gdscript_identifier,
     validate_gml_identifier,
 )
+from .parser_cursor import TokenCursor
 from .shared_models import (
-    GMLExtensionFunction,
-    GMLExtensionFunctionMapping,
     GMLTranspileError,
     ScopeContext as _ScopeContext,
     Token as _Token,
@@ -92,96 +89,64 @@ class _InstanceChangeContinuation:
     body: list[str] = field(default_factory=lambda: list[str]())
 
 
-class _StatementParser:
+class _StatementParser(TokenCursor):
     def __init__(
         self,
-        tokens: list[_Token],
-        local_names: Iterable[str] | None = None,
-        declared_local_names: MutableSet[str] | None = None,
-        instance_variables: MutableSet[str] | None = None,
-        loop_depth: int = 0,
-        continue_depth: int = 0,
-        return_depth: int = 0,
-        finally_depth: int = 0,
-        generated_counter: list[int] | None = None,
-        enum_values: MutableMapping[str, dict[str, int]] | None = None,
-        enum_names: Iterable[str] | None = None,
-        scope_context: _ScopeContext | None = None,
-        inherited_event_call: str | None = None,
-        macro_values: MutableMapping[str, str] | None = None,
-        macro_priorities: MutableMapping[str, int] | None = None,
-        macro_configuration: str | None = None,
-        top_level_global_scope: bool = False,
-        global_names: Iterable[str] | None = None,
-        asset_names: Iterable[str] | None = None,
-        static_scope_prefix: str | None = None,
-        extension_functions: Mapping[str, GMLExtensionFunction] | None = None,
-        extension_function_mappings: Mapping[str, GMLExtensionFunctionMapping] | None = None,
+        request: GMLStatementRequest,
+        *,
+        switch_parent: _StatementParser | None = None,
         control_flow_capture: ControlFlowCapture | None = None,
-        instance_change_continuations: bool = False,
-        inherited_event_continuation: bool = False,
-        instance_change_names: Collection[str] = (),
     ) -> None:
+        # A switch section is already part of a body whose functions were hoisted.
+        tokens = _request_tokens(request) if switch_parent is None else list(request.tokens)
         # The sites are numbered before macros are spliced in, as the source
         # reads (see instance_change_sites).
-        self._instance_change_sites = instance_change_site_ordinals(tokens, instance_change_names)
+        self._instance_change_sites = instance_change_site_ordinals(tokens, request.instance_change_names)
         # Macros whose value is statements are spliced in before anything
         # reads the tokens, so their var declarations are hoisted like any
         # other.
+        self.macro_configuration = request.macro_configuration
+        self.macro_values: MutableMapping[str, str] = request.macro_values if request.macro_values is not None else {}
+        self.macro_priorities: MutableMapping[str, int] = (
+            request.macro_priorities if request.macro_priorities is not None else {}
+        )
         tokens = expand_statement_macros(
-            tokens,
-            {**_source_macro_values(tokens, macro_configuration), **(macro_values or {})},
+            tokens, {**_source_macro_values(tokens, self.macro_configuration), **self.macro_values}
         )
-        self.tokens = tokens
-        self.position = 0
-        initial_local_names = set(local_names or [])
-        self.local_names = set(initial_local_names)
-        self.declared_local_names: MutableSet[str] = (
-            declared_local_names if declared_local_names is not None else set[str]()
-        )
-        self.hoisted_local_names = _collect_hoisted_local_names(tokens)
+        super().__init__(tokens)
+        hoisted = _collect_hoisted_local_names(tokens)
+        self.local_names = set(request.local_names)
         self._hoisted_local_declaration_lines = [
             f"var {sanitize_gdscript_identifier(name)} = GMRuntime.gml_undefined()"
-            for name in self.hoisted_local_names
-            if name not in initial_local_names
+            for name in hoisted if name not in self.local_names
         ]
-        self.local_names.update(self.hoisted_local_names)
-        for name in initial_local_names:
-            self.declared_local_names.add(name)
-        for name in self.hoisted_local_names:
-            self.declared_local_names.add(name)
+        self.local_names.update(hoisted)
+        self.declared_local_names = self.local_names.copy()
         self._emitted_hoisted_local_declarations = False
-        self.instance_variables = instance_variables
-        self.loop_depth = loop_depth
-        self.continue_depth = continue_depth
-        self.return_depth = return_depth
-        self.finally_depth = finally_depth
-        self.generated_counter = generated_counter if generated_counter is not None else [0]
+        self.instance_variables = request.instance_variables
+        self.loop_depth = 0 if switch_parent is None else switch_parent.loop_depth + 1
+        self.continue_depth = 0 if switch_parent is None else switch_parent.continue_depth
+        self.return_depth = request.return_depth
+        self.finally_depth = 0 if switch_parent is None else switch_parent.finally_depth
+        self.generated_counter = _ACTIVE_GENERATED_COUNTER.get() or [0]
         self.enum_values: MutableMapping[str, dict[str, int]] = (
-            enum_values if enum_values is not None else {}
+            request.enum_values if request.enum_values is not None else {}
         )
-        self.enum_names: set[str] = set(enum_names or [])
-        self.global_names: set[str] = set(global_names or [])
+        self.enum_names = set(request.enum_names)
+        self.global_names = set(request.global_names)
         self.scope_context = scope_context_with_global_names(
-            normalize_scope_context(scope_context),
+            normalize_scope_context(request.scope_context),
             self.global_names,
-            top_level_global_scope=top_level_global_scope,
-            asset_names=asset_names,
-            static_prefix=static_scope_prefix,
-            extension_functions=extension_functions,
-            extension_function_mappings=extension_function_mappings,
+            top_level_global_scope=request.top_level_global_scope,
+            asset_names=request.asset_names,
+            static_prefix=request.static_scope_prefix,
+            extension_functions=request.extension_functions,
+            extension_function_mappings=request.extension_function_mappings,
         )
-        self.inherited_event_call = inherited_event_call
+        self.inherited_event_call: str | None = request.inherited_event_call
         self.control_flow_capture = control_flow_capture
-        self.macro_values: MutableMapping[str, str] = (
-            macro_values if macro_values is not None else {}
-        )
-        self.macro_priorities: MutableMapping[str, int] = (
-            macro_priorities if macro_priorities is not None else {}
-        )
-        self.macro_configuration = macro_configuration
-        self.instance_change_continuations: bool = instance_change_continuations
-        self.inherited_event_continuation: bool = inherited_event_continuation
+        self.instance_change_continuations: bool = request.instance_change_continuations
+        self.inherited_event_continuation = request.inherited_event_continuation
         # How the code names the instance that instance_change changes: self in
         # an event, the instance parameter of an instance's creation code
         # (nothing in code that has no instance of its own, or inside with).
@@ -253,6 +218,26 @@ class _StatementParser:
 
         return self._parse_simple_statement()
 
+    def _emit_statement(self, source: str, capture: ControlFlowCapture | None = None) -> list[str]:
+        return transpile_statement(
+            source, self.local_names, self.declared_local_names, self.instance_variables,
+            loop_depth=self.loop_depth, continue_depth=self.continue_depth,
+            return_depth=self.return_depth, finally_depth=self.finally_depth,
+            enum_values=self.enum_values, enum_names=self.enum_names, scope_context=self.scope_context,
+            inherited_event_call=self.inherited_event_call, macro_values=self.macro_values,
+            generated_counter=self.generated_counter, control_flow_capture=capture,
+        )
+
+    def _emit_condition(self, source: str) -> str:
+        return transpile_gml_condition(
+            source, self.local_names, self.enum_values, self.enum_names, self.scope_context, self.macro_values,
+        )
+
+    def _emit_expression(self, source: str) -> str:
+        return transpile_gml_expression(
+            source, self.local_names, self.enum_values, self.enum_names, self.scope_context, self.macro_values,
+        )
+
     def _parse_simple_statement(self) -> list[str]:
         declared_function = named_function_declaration_name(self.tokens, self.position)
         statement_tokens = self._read_simple_statement()
@@ -268,23 +253,7 @@ class _StatementParser:
             continuation_lines = self._parse_inherited_event_call(statement_tokens)
         if continuation_lines is not None:
             return continuation_lines
-        return transpile_statement(
-            tokens_to_source(statement_tokens),
-            self.local_names,
-            self.declared_local_names,
-            self.instance_variables,
-            loop_depth=self.loop_depth,
-            continue_depth=self.continue_depth,
-            return_depth=self.return_depth,
-            finally_depth=self.finally_depth,
-            enum_values=self.enum_values,
-            enum_names=self.enum_names,
-            scope_context=self.scope_context,
-            inherited_event_call=self.inherited_event_call,
-            macro_values=self.macro_values,
-            generated_counter=self.generated_counter,
-            control_flow_capture=self.control_flow_capture,
-        )
+        return self._emit_statement(tokens_to_source(statement_tokens), self.control_flow_capture)
 
     def _expand_statement_start_macro(self) -> None:
         # A macro is text substitution, so one used as a statement runs its
@@ -378,7 +347,9 @@ class _StatementParser:
                 continue
             member_name = self._consume_identifier_name()
             if self._match("="):
-                value_tokens = self._read_enum_value_tokens()
+                value_tokens = self._read_until((",", "}", "\n"))
+                if not value_tokens:
+                    raise GMLTranspileError("Expected enum value")
                 enum_value = evaluate_enum_value_tokens(
                     value_tokens,
                     self.enum_values,
@@ -411,14 +382,7 @@ class _StatementParser:
         self._skip_newlines()
         self._match_identifier("then")
 
-        condition = transpile_gml_condition(
-            tokens_to_source(condition_tokens),
-            local_names=self.local_names,
-            enum_values=self.enum_values,
-            enum_names=self.enum_names,
-            scope_context=self.scope_context,
-            macro_values=self.macro_values,
-        )
+        condition = self._emit_condition(tokens_to_source(condition_tokens))
         body_lines = self._parse_body()
         lines = [f"if {condition}:"]
         lines.extend(indent_lines(body_lines or ["pass"]))
@@ -458,27 +422,14 @@ class _StatementParser:
         outer_scope_context = self.scope_context
         # Inside with, instance variables are the with instance's: the
         # members the calling object's script declares are not.
-        self.scope_context = _ScopeContext(
-            self_expression=with_target,
-            other_expression=outer_scope_context.self_expression,
-            instance_target=with_target,
-            global_names=outer_scope_context.global_names,
-            asset_names=outer_scope_context.asset_names,
-            direct_instance_names=frozenset(),
-            dynamic_instance_names=outer_scope_context.dynamic_instance_names,
-            static_scope=outer_scope_context.static_scope,
-            static_names=outer_scope_context.static_names,
-            static_prefix=outer_scope_context.static_prefix,
-            extension_functions=outer_scope_context.extension_functions,
-            extension_function_mappings=outer_scope_context.extension_function_mappings,
+        self.scope_context = replace(
+            outer_scope_context,
+            self_expression=with_target, other_expression=outer_scope_context.self_expression,
+            instance_target=with_target, direct_instance_names=frozenset(), global_scope=False,
         )
-        self.loop_depth += 1
-        self.continue_depth += 1
         try:
-            body_lines = self._parse_body()
+            body_lines = self._parse_loop_body()
         finally:
-            self.loop_depth -= 1
-            self.continue_depth -= 1
             self.scope_context = outer_scope_context
 
         lines = [
@@ -490,27 +441,23 @@ class _StatementParser:
         lines.extend(indent_lines(body_lines or ["pass"]))
         return lines
 
+    def _parse_loop_body(self, *, do_until: bool = False) -> list[str]:
+        self.loop_depth += 1
+        self.continue_depth += 1
+        try:
+            return self._parse_do_until_body() if do_until else self._parse_body()
+        finally:
+            self.loop_depth -= 1
+            self.continue_depth -= 1
+
     def _parse_while_statement(self) -> list[str]:
         self._consume_identifier("while")
         condition_tokens = self._read_condition_tokens()
         if not condition_tokens:
             raise GMLTranspileError("Expected while condition")
 
-        condition = transpile_gml_condition(
-            tokens_to_source(condition_tokens),
-            local_names=self.local_names,
-            enum_values=self.enum_values,
-            enum_names=self.enum_names,
-            scope_context=self.scope_context,
-            macro_values=self.macro_values,
-        )
-        self.loop_depth += 1
-        self.continue_depth += 1
-        try:
-            body_lines = self._parse_body()
-        finally:
-            self.loop_depth -= 1
-            self.continue_depth -= 1
+        condition = self._emit_condition(tokens_to_source(condition_tokens))
+        body_lines = self._parse_loop_body()
         lines = [f"while {condition}:"]
         lines.extend(indent_lines(body_lines or ["pass"]))
         return lines
@@ -521,21 +468,8 @@ class _StatementParser:
         if not count_tokens:
             raise GMLTranspileError("Expected repeat count")
 
-        count = transpile_gml_expression(
-            tokens_to_source(count_tokens),
-            local_names=self.local_names,
-            enum_values=self.enum_values,
-            enum_names=self.enum_names,
-            scope_context=self.scope_context,
-            macro_values=self.macro_values,
-        )
-        self.loop_depth += 1
-        self.continue_depth += 1
-        try:
-            body_lines = self._parse_body()
-        finally:
-            self.loop_depth -= 1
-            self.continue_depth -= 1
+        count = self._emit_expression(tokens_to_source(count_tokens))
+        body_lines = self._parse_loop_body()
 
         repeat_index = self._next_generated_name("_gml_repeat_index")
         lines = [f"for {repeat_index} in range(GMRuntime.gml_repeat_count({count})):"]
@@ -558,67 +492,10 @@ class _StatementParser:
         condition_source = tokens_to_source(header_parts[1])
         operation = tokens_to_source(header_parts[2])
 
-        lines: list[str] = []
-        if initializer:
-            lines.extend(
-                transpile_statement(
-                    initializer,
-                    self.local_names,
-                    self.declared_local_names,
-                    self.instance_variables,
-                    loop_depth=self.loop_depth,
-                    continue_depth=self.continue_depth,
-                    return_depth=self.return_depth,
-                    finally_depth=self.finally_depth,
-                    enum_values=self.enum_values,
-                    enum_names=self.enum_names,
-                    scope_context=self.scope_context,
-                    inherited_event_call=self.inherited_event_call,
-                    macro_values=self.macro_values,
-                    generated_counter=self.generated_counter,
-                )
-            )
-
-        condition = (
-            transpile_gml_condition(
-                condition_source,
-                local_names=self.local_names,
-                enum_values=self.enum_values,
-                enum_names=self.enum_names,
-                scope_context=self.scope_context,
-                macro_values=self.macro_values,
-            )
-            if condition_source
-            else "true"
-        )
-        operation_lines = (
-            transpile_statement(
-                operation,
-                self.local_names,
-                self.declared_local_names,
-                self.instance_variables,
-                loop_depth=self.loop_depth,
-                continue_depth=self.continue_depth,
-                return_depth=self.return_depth,
-                finally_depth=self.finally_depth,
-                enum_values=self.enum_values,
-                enum_names=self.enum_names,
-                scope_context=self.scope_context,
-                inherited_event_call=self.inherited_event_call,
-                macro_values=self.macro_values,
-                generated_counter=self.generated_counter,
-            )
-            if operation
-            else []
-        )
-
-        self.loop_depth += 1
-        self.continue_depth += 1
-        try:
-            body_lines = self._parse_body()
-        finally:
-            self.loop_depth -= 1
-            self.continue_depth -= 1
+        lines = self._emit_statement(initializer) if initializer else []
+        condition = self._emit_condition(condition_source) if condition_source else "true"
+        operation_lines = self._emit_statement(operation) if operation else []
+        body_lines = self._parse_loop_body()
 
         if operation_lines:
             body_lines = insert_lines_before_continue(body_lines, operation_lines)
@@ -630,13 +507,7 @@ class _StatementParser:
 
     def _parse_do_until_statement(self) -> list[str]:
         self._consume_identifier("do")
-        self.loop_depth += 1
-        self.continue_depth += 1
-        try:
-            body_lines = self._parse_do_until_body()
-        finally:
-            self.loop_depth -= 1
-            self.continue_depth -= 1
+        body_lines = self._parse_loop_body(do_until=True)
 
         self._skip_newlines()
         self._consume_identifier("until")
@@ -644,14 +515,7 @@ class _StatementParser:
         if not condition_tokens:
             raise GMLTranspileError("Expected until condition")
 
-        condition = transpile_gml_condition(
-            tokens_to_source(condition_tokens),
-            local_names=self.local_names,
-            enum_values=self.enum_values,
-            enum_names=self.enum_names,
-            scope_context=self.scope_context,
-            macro_values=self.macro_values,
-        )
+        condition = self._emit_condition(tokens_to_source(condition_tokens))
         body_lines = insert_until_check_before_continue(body_lines, condition)
         lines = ["while true:"]
         lines.extend(indent_lines(body_lines or ["pass"]))
@@ -669,14 +533,7 @@ class _StatementParser:
         switch_has_case = self._next_generated_name("_gml_switch_has_case")
         switch_control = self._next_generated_name("_gml_switch_control")
         switch_capture = self._switch_control_capture(switch_control)
-        expression = transpile_gml_expression(
-            tokens_to_source(expression_tokens),
-            local_names=self.local_names,
-            enum_values=self.enum_values,
-            enum_names=self.enum_names,
-            scope_context=self.scope_context,
-            macro_values=self.macro_values,
-        )
+        expression = self._emit_expression(tokens_to_source(expression_tokens))
         sections = self._parse_switch_sections(switch_capture)
         case_values = [
             section_value
@@ -759,38 +616,21 @@ class _StatementParser:
             if self._match(";") or self._match("\n"):
                 continue
             if self._match_identifier("case"):
-                label_tokens = self._read_switch_label_tokens()
+                label_tokens = self._read_until((":",), braces=True)
+                if not self._match(":"):
+                    raise GMLTranspileError("Expected ':' after switch case")
                 if not label_tokens:
                     raise GMLTranspileError("Expected switch case value")
-                label = transpile_gml_expression(
-                    tokens_to_source(label_tokens),
-                    local_names=self.local_names,
-                    enum_values=self.enum_values,
-                    enum_names=self.enum_names,
-                    scope_context=self.scope_context,
-                    macro_values=self.macro_values,
-                )
-                body_tokens = self._read_switch_section_body_tokens()
-                sections.append(
-                    (
-                        "case",
-                        label,
-                        self._parse_switch_section_body(body_tokens, control_flow_capture),
-                    )
-                )
-                continue
-            if self._match_identifier("default"):
+                label = self._emit_expression(tokens_to_source(label_tokens))
+                kind = "case"
+            elif self._match_identifier("default"):
                 self._consume(":")
-                body_tokens = self._read_switch_section_body_tokens()
-                sections.append(
-                    (
-                        "default",
-                        None,
-                        self._parse_switch_section_body(body_tokens, control_flow_capture),
-                    )
-                )
-                continue
-            raise GMLTranspileError(f"Expected switch case or default, got: {self._peek().value}")
+                label = None
+                kind = "default"
+            else:
+                raise GMLTranspileError(f"Expected switch case or default, got: {self._peek().value}")
+            body = self._read_until(("}",), keywords=("case", "default"), braces=True)
+            sections.append((kind, label, self._parse_switch_section_body(body, control_flow_capture)))
 
         self._consume("}")
         return sections
@@ -800,27 +640,22 @@ class _StatementParser:
         body_tokens: list[_Token],
         control_flow_capture: ControlFlowCapture | None,
     ) -> list[str]:
-        parser = _StatementParser(
-            body_tokens,
-            local_names=self.local_names,
-            declared_local_names=set[str](),
+        request = GMLStatementRequest(
+            tokens=tuple(body_tokens),
+            local_names=frozenset(self.local_names),
             instance_variables=self.instance_variables,
-            loop_depth=self.loop_depth + 1,
-            continue_depth=self.continue_depth,
             return_depth=self.return_depth,
-            finally_depth=self.finally_depth,
-            generated_counter=self.generated_counter,
             enum_values=self.enum_values,
-            enum_names=self.enum_names,
+            enum_names=frozenset(self.enum_names),
             scope_context=self.scope_context,
             inherited_event_call=self.inherited_event_call,
             macro_values=self.macro_values,
             macro_priorities=self.macro_priorities,
             macro_configuration=self.macro_configuration,
-            global_names=self.global_names,
-            control_flow_capture=control_flow_capture,
+            global_names=frozenset(self.global_names),
             inherited_event_continuation=self.inherited_event_continuation,
         )
+        parser = _StatementParser(request, switch_parent=self, control_flow_capture=control_flow_capture)
         lines = parser.parse()
         self.local_names.update(parser.local_names)
         self.enum_names.update(parser.enum_names)
@@ -927,66 +762,15 @@ class _StatementParser:
         validate_gml_identifier(catch_name)
         return catch_name
 
-    def _read_switch_label_tokens(self) -> list[_Token]:
-        tokens: list[_Token] = []
-        depth = 0
-        while not self._at_end():
-            token = self._peek()
-            if depth == 0 and token.value == ":":
-                self._advance()
-                return tokens
-
-            if token.value in "([{":
-                depth += 1
-            elif token.value in ")]}" and depth > 0:
-                depth -= 1
-            tokens.append(self._advance())
-
-        raise GMLTranspileError("Expected ':' after switch case")
-
-    def _read_switch_section_body_tokens(self) -> list[_Token]:
-        tokens: list[_Token] = []
-        depth = 0
-        while not self._at_end():
-            token = self._peek()
-            if depth == 0 and token.value == "}":
-                break
-            if depth == 0 and token.kind == "IDENT" and token.value in ("case", "default"):
-                break
-
-            if token.value in "([{":
-                depth += 1
-            elif token.value in ")]}":
-                if depth > 0:
-                    depth -= 1
-            tokens.append(self._advance())
-
-        return tokens
-
     def _parse_do_until_body(self) -> list[str]:
         self._skip_newlines()
         if self._match("{"):
             return self._parse_nested_braced_body()
 
-        statement_tokens = self._read_do_until_statement_tokens()
+        statement_tokens = self._read_until(keywords=("until",))
         if not statement_tokens:
             return []
-        return transpile_statement(
-            tokens_to_source(statement_tokens),
-            self.local_names,
-            self.declared_local_names,
-            self.instance_variables,
-            loop_depth=self.loop_depth,
-            continue_depth=self.continue_depth,
-            return_depth=self.return_depth,
-            finally_depth=self.finally_depth,
-            enum_values=self.enum_values,
-            enum_names=self.enum_names,
-            scope_context=self.scope_context,
-            inherited_event_call=self.inherited_event_call,
-            macro_values=self.macro_values,
-            generated_counter=self.generated_counter,
-        )
+        return self._emit_statement(tokens_to_source(statement_tokens))
 
     def _parse_body(self) -> list[str]:
         self._skip_newlines()
@@ -1030,14 +814,7 @@ class _StatementParser:
         if self._event_inherited_follows():
             return None
         object_source, perf_source = (
-            transpile_gml_expression(
-                tokens_to_source(argument),
-                local_names=self.local_names,
-                enum_values=self.enum_values,
-                enum_names=self.enum_names,
-                scope_context=self.scope_context,
-                macro_values=self.macro_values,
-            )
+            self._emit_expression(tokens_to_source(argument))
             for argument in arguments
         )
         self_source = self.scope_context.self_expression
@@ -1193,67 +970,31 @@ class _StatementParser:
             if next_value not in BINARY_PRECEDENCE and next_value not in {"?", "(", "[", "."}:
                 return parenthesized_tokens
 
-            tokens = list(self.tokens[condition_start:self.position])
-            depth = 0
-            while not self._at_end():
-                token = self._peek()
-                if depth == 0 and token.value in {"{", ";"}:
-                    break
-                if token.value in "([":
-                    depth += 1
-                elif token.value in ")]" and depth > 0:
-                    depth -= 1
-                tokens.append(self._advance())
-            return tokens
+            prefix = self.tokens[condition_start:self.position]
+            return prefix + self._read_until(("{", ";"))
+        return self._read_until(("{", ";"))
 
-        tokens: list[_Token] = []
+    def _read_until(
+        self,
+        delimiters: tuple[str, ...] = (),
+        *,
+        keywords: tuple[str, ...] = (),
+        braces: bool = False,
+    ) -> list[_Token]:
+        """Leave the first top-level terminator for the grammar that owns it."""
+        openers, closers = ("([{", ")]}") if braces else ("([", ")]")
+        start = self.position
         depth = 0
         while not self._at_end():
             token = self._peek()
-            if depth == 0 and token.value == "{":
+            if depth == 0 and (token.value in delimiters or (token.kind == "IDENT" and token.value in keywords)):
                 break
-            if depth == 0 and token.value == ";":
-                break
-
-            if token.value in "([":
+            if token.value in openers:
                 depth += 1
-            elif token.value in ")]" and depth > 0:
+            elif token.value in closers and depth:
                 depth -= 1
-            tokens.append(self._advance())
-
-        return tokens
-
-    def _read_do_until_statement_tokens(self) -> list[_Token]:
-        tokens: list[_Token] = []
-        depth = 0
-        while not self._at_end():
-            token = self._peek()
-            if depth == 0 and token.kind == "IDENT" and token.value == "until":
-                break
-
-            if token.value in "([":
-                depth += 1
-            elif token.value in ")]" and depth > 0:
-                depth -= 1
-            tokens.append(self._advance())
-
-        return tokens
-
-    def _read_enum_value_tokens(self) -> list[_Token]:
-        tokens: list[_Token] = []
-        depth = 0
-        while not self._at_end():
-            token = self._peek()
-            if depth == 0 and token.value in (",", "}", "\n"):
-                break
-            if token.value in "([":
-                depth += 1
-            elif token.value in ")]" and depth > 0:
-                depth -= 1
-            tokens.append(self._advance())
-        if not tokens:
-            raise GMLTranspileError("Expected enum value")
-        return tokens
+            self.position += 1
+        return self.tokens[start:self.position]
 
     def _read_macro_value_tokens(self) -> list[_Token]:
         tokens: list[_Token] = []
@@ -1266,21 +1007,6 @@ class _StatementParser:
         while self._match("\n"):
             pass
 
-    def _read_balanced_tokens(self, opener: str, closer: str) -> list[_Token]:
-        tokens: list[_Token] = []
-        depth = 1
-        while not self._at_end():
-            token = self._advance()
-            if token.value == opener:
-                depth += 1
-            elif token.value == closer:
-                depth -= 1
-                if depth == 0:
-                    return tokens
-            tokens.append(token)
-
-        raise self._error(f"Expected '{closer}'")
-
     def _read_simple_statement(self) -> list[_Token]:
         # A statement ends where its expression ends: it may share a line
         # with the next statement, and line breaks inside it are white space.
@@ -1290,40 +1016,10 @@ class _StatementParser:
             self.position = end
             self._match(";")
             return statement_tokens
-        tokens: list[_Token] = []
-        depth = 0
-        while not self._at_end():
-            token = self._peek()
-            if depth == 0 and token.value == "}":
-                break
-            if depth == 0 and token.value in (";", "\n"):
-                self._advance()
-                break
-
-            if token.value in "([{":
-                depth += 1
-            elif token.value in ")]}":
-                if depth > 0:
-                    depth -= 1
-            tokens.append(self._advance())
-
+        tokens = self._read_until(("}", ";", "\n"), braces=True)
+        if self._peek().value in (";", "\n"):
+            self._advance()
         return tokens
-
-    def _match(self, value: str) -> bool:
-        if self._check(value):
-            self.position += 1
-            return True
-        return False
-
-    def _match_identifier(self, value: str) -> bool:
-        if self._check_identifier(value):
-            self.position += 1
-            return True
-        return False
-
-    def _consume(self, value: str) -> None:
-        if not self._match(value):
-            raise self._error(f"Expected '{value}', got: {self._peek().value}")
 
     def _consume_identifier(self, value: str) -> None:
         if not self._match_identifier(value):
@@ -1334,55 +1030,14 @@ class _StatementParser:
             raise self._error(f"Expected '{value}', got: {self._peek().value}")
         self.position += 1
 
-    def _consume_identifier_name(self) -> str:
-        token = self._advance()
-        if token.kind != "IDENT":
-            raise GMLTranspileError(
-                f"Expected identifier, got: {token.value}",
-                line=token.line,
-                column=token.column,
-            )
-        try:
-            validate_gml_identifier(token.value)
-        except GMLTranspileError as exc:
-            raise exc.with_location(token.line, token.column) from exc
-        return token.value
-
-    def _check(self, value: str | None) -> bool:
-        if value is None:
-            return False
-        return self._peek().value == value
-
-    def _check_identifier(self, value: str) -> bool:
-        token = self._peek()
-        return token.kind == "IDENT" and token.value == value
-
     def _check_directive(self, value: str) -> bool:
         token = self._peek()
         return token.kind == "DIRECTIVE" and token.value == value
-
-    def _advance(self) -> _Token:
-        token = self._peek()
-        if not self._at_end():
-            self.position += 1
-        return token
-
-    def _peek(self) -> _Token:
-        if self.position >= len(self.tokens):
-            return EOF
-        return self.tokens[self.position]
-
-    def _at_end(self) -> bool:
-        return self._peek().kind == "EOF"
 
     def _next_generated_name(self, prefix: str) -> str:
         index = self.generated_counter[0]
         self.generated_counter[0] += 1
         return f"{prefix}_{index}"
-
-    def _error(self, message: str) -> GMLTranspileError:
-        token = self._peek()
-        return GMLTranspileError(message, line=token.line, column=token.column)
 
 
 def _instance_change_call_arguments(tokens: list[_Token]) -> tuple[list[_Token], list[_Token]] | None:
@@ -1418,19 +1073,9 @@ def _instance_change_call_arguments(tokens: list[_Token]) -> tuple[list[_Token],
 
 def _continuation_scope(outer: _ScopeContext) -> _ScopeContext:
     """The scope of code that runs after instance_change: the instance by name."""
-    return _ScopeContext(
-        self_expression=_CONTINUATION_SELF,
-        other_expression=_CONTINUATION_OTHER,
-        instance_target=_CONTINUATION_SELF,
-        global_names=outer.global_names,
-        asset_names=outer.asset_names,
-        direct_instance_names=frozenset(),
-        dynamic_instance_names=outer.dynamic_instance_names,
-        static_scope=outer.static_scope,
-        static_names=outer.static_names,
-        static_prefix=outer.static_prefix,
-        extension_functions=outer.extension_functions,
-        extension_function_mappings=outer.extension_function_mappings,
+    return replace(
+        outer, self_expression=_CONTINUATION_SELF, other_expression=_CONTINUATION_OTHER,
+        instance_target=_CONTINUATION_SELF, direct_instance_names=frozenset(), global_scope=False,
     )
 
 
@@ -1477,29 +1122,7 @@ def _request_tokens(request: GMLStatementRequest) -> list[_Token]:
 
 
 def parse_gml_statements(request: GMLStatementRequest) -> GMLStatementResult:
-    parser = _StatementParser(
-        _request_tokens(request),
-        local_names=request.local_names,
-        instance_variables=request.instance_variables,
-        return_depth=request.return_depth,
-        enum_values=request.enum_values,
-        enum_names=request.enum_names,
-        scope_context=request.scope_context,
-        inherited_event_call=request.inherited_event_call,
-        macro_values=request.macro_values,
-        macro_priorities=request.macro_priorities,
-        macro_configuration=request.macro_configuration,
-        top_level_global_scope=request.top_level_global_scope,
-        global_names=request.global_names,
-        asset_names=request.asset_names,
-        static_scope_prefix=request.static_scope_prefix,
-        extension_functions=request.extension_functions,
-        extension_function_mappings=request.extension_function_mappings,
-        instance_change_continuations=request.instance_change_continuations,
-        inherited_event_continuation=request.inherited_event_continuation,
-        instance_change_names=request.instance_change_names,
-        generated_counter=_ACTIVE_GENERATED_COUNTER.get(),
-    )
+    parser = _StatementParser(request)
     active_counter = _ACTIVE_GENERATED_COUNTER.set(parser.generated_counter)
     try:
         lines = parser.parse()

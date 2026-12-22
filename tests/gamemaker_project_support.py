@@ -9,19 +9,22 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
+import tempfile
 import threading
+import unittest
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
-from typing import Any, cast
+from typing import ClassVar
 
 from PIL import Image
 
+from src.conversion.conversion_outcome import ConversionOutcome
 from src.conversion.converter import CONVERSION_CATEGORIES, Converter
 from src.gui.setting_value import SettingValue
-from tests.godot_test_support import write_fixture_text
+from tests.godot_test_support import opengl_command, require_smoke_godot, run_godot, write_fixture_text
 
 # GameMaker event file names by event type.
 _EVENT_FILE_PREFIXES = {
@@ -563,6 +566,24 @@ def _write_sprite(project_dir: Path, sprite: GameMakerSprite) -> None:
             image.save(path)
 
 
+def write_project_resources(project_dir: Path, resources: Sequence[tuple[str, str]]) -> None:
+    """Write minimal resource declarations for tests that supply their own GML."""
+    types = {"objects": "GMObject", "rooms": "GMRoom", "scripts": "GMScript"}
+    entries: list[dict[str, object]] = []
+    for kind, name in resources:
+        path = f"{kind}/{name}/{name}.yy"
+        entries.append({"id": {"name": name, "path": path}})
+        data: dict[str, object] = {"%Name": name, "name": name, "resourceType": types[kind]}
+        if kind == "objects":
+            data["eventList"] = [{"eventType": 0, "eventNum": 0}]
+        elif kind == "rooms":
+            data["creationCodeFile"] = "RoomCreationCode.gml"
+            data["layers"] = []
+        write_fixture_text(project_dir / path, json.dumps(data))
+    project = {"resources": entries, "RoomOrderNodes": [], "resourceType": "GMProject"}
+    write_fixture_text(project_dir / "Project.yyp", json.dumps(project))
+
+
 def write_gamemaker_project(project_dir: Path, project: GameMakerProject) -> None:
     """Write the project's .yyp, sprites, objects, rooms, scripts and sequences."""
     resources: list[dict[str, object]] = []
@@ -642,9 +663,8 @@ def write_gamemaker_project(project_dir: Path, project: GameMakerProject) -> Non
     )
 
 
-def convert_gamemaker_project(gamemaker_dir: Path, godot_dir: Path) -> list[str]:
-    """Convert with every converter enabled; returns the conversion log."""
-    write_fixture_text(godot_dir / "project.godot", '[application]\nconfig/name="Probe"\n')
+def convert_all_categories(gamemaker_dir: str, godot_dir: str) -> tuple[ConversionOutcome, list[str], list[str]]:
+    """Run the full Windows conversion and retain its outcome, logs and requested steps."""
     keys = CONVERSION_CATEGORIES["assets"] + CONVERSION_CATEGORIES["project"] + CONVERSION_CATEGORIES["wip"]
     logs: list[str] = []
     running = threading.Event()
@@ -656,15 +676,53 @@ def convert_gamemaker_project(gamemaker_dir: Path, godot_dir: Path) -> list[str]
     def ignore(_value: object) -> None:
         return None
 
-    converter = cast(Any, Converter)(
+    converter = Converter(
         log_callback=log_message,
         progress_callback=ignore,
         status_callback=ignore,
         conversion_running=running,
         compact_logging=True,
     )
-    converter.convert(str(gamemaker_dir), "windows", str(godot_dir), {key: SettingValue(True) for key in keys})
+    outcome = converter.convert(gamemaker_dir, "windows", godot_dir, {key: SettingValue(True) for key in keys})
+    return outcome, logs, keys
+
+
+def convert_gamemaker_project(gamemaker_dir: Path, godot_dir: Path) -> list[str]:
+    """Convert a generated fixture with every category enabled and return the log."""
+    write_fixture_text(godot_dir / "project.godot", '[application]\nconfig/name="Probe"\n')
+    _, logs, _ = convert_all_categories(str(gamemaker_dir), str(godot_dir))
     return logs
+
+
+def sample_project_path(variable: str) -> str | None:
+    path = os.environ.get(variable)
+    return path if path and os.path.isdir(path) else None
+
+
+class ConvertedProjectCase(unittest.TestCase):
+    """Each external project gets a fresh output directory, even if class setup fails."""
+
+    godot_dir: ClassVar[str]
+    logs: ClassVar[list[str]]
+
+    @classmethod
+    def convert_sample(
+        cls, variable: str, prefix: str, *, project_name: str = "Placeholder",
+    ) -> tuple[ConversionOutcome, list[str]]:
+        source = sample_project_path(variable)
+        if source is None:
+            raise FileNotFoundError(f"{variable} is no longer a valid directory")
+        today = date.today().strftime("%Y%m%d")
+        cls.godot_dir = cls.enterClassContext(tempfile.TemporaryDirectory(prefix=f"{prefix}_{today}_"))
+        write_fixture_text(
+            Path(cls.godot_dir) / "project.godot",
+            '[gd_resource]\n\n'
+            '[application]\n'
+            f'config/name="{project_name}"\n'
+            'config/icon="res://old_icon.png"\n',
+        )
+        outcome, cls.logs, keys = convert_all_categories(source, cls.godot_dir)
+        return outcome, keys
 
 
 def add_probe_autoload(godot_dir: Path, probe_source: str) -> None:
@@ -682,57 +740,76 @@ def add_probe_autoload(godot_dir: Path, probe_source: str) -> None:
 
 def import_converted_project(godot_binary: str, godot_dir: Path, *, timeout: float = 120) -> subprocess.CompletedProcess[str]:
     """Import a converted project's resources (sprite images), as the editor does before a run."""
-    environment = dict(os.environ)
-    environment["HOME"] = str(godot_dir)
-    return subprocess.run(
-        [godot_binary, "--headless", "--recovery-mode", "--path", str(godot_dir), "--import"],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-        env=environment,
-    )
+    command = [godot_binary, "--headless", "--recovery-mode", "--path", str(godot_dir), "--import"]
+    return run_godot(godot_dir, command, timeout)
 
 
 def run_converted_project(godot_binary: str, godot_dir: Path, *, timeout: float = 120) -> subprocess.CompletedProcess[str]:
-    environment = dict(os.environ)
-    environment["HOME"] = str(godot_dir)
-    return subprocess.run(
-        [godot_binary, "--headless", "--log-file", str(godot_dir / "godot.log"), "--path", str(godot_dir)],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-        env=environment,
-    )
+    command = [godot_binary, "--headless", "--log-file", str(godot_dir / "godot.log"), "--path", str(godot_dir)]
+    return run_godot(godot_dir, command, timeout)
 
 
 def run_converted_project_rendered(
     godot_binary: str, godot_dir: Path, *, timeout: float = 180
 ) -> subprocess.CompletedProcess[str] | None:
-    """Run the converted project with an OpenGL renderer under xvfb-run, so a
-    probe can read rendered pixels back; None when xvfb-run is missing."""
-    if shutil.which("xvfb-run") is None:
+    """Run pixel probes with a real renderer. Headless Godot may never signal frame_post_draw."""
+    command = opengl_command(godot_binary)
+    if command is None:
         return None
-    environment = dict(os.environ)
-    environment["HOME"] = str(godot_dir)
-    return subprocess.run(
-        [
-            "xvfb-run",
-            "-a",
-            "-s",
-            "-screen 0 1024x768x24",
-            godot_binary,
-            "--log-file",
-            str(godot_dir / "godot.log"),
-            "--path",
-            str(godot_dir),
-            "--rendering-driver",
-            "opengl3",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-        env=environment,
+    command.extend(["--log-file", str(godot_dir / "godot.log"), "--path", str(godot_dir), "--rendering-driver", "opengl3"])
+    return run_godot(godot_dir, command, timeout)
+
+
+def run_project_probe(case: unittest.TestCase, project: GameMakerProject, probe: str) -> str:
+    """Convert a fresh fixture, run its probe, and return the combined Godot output."""
+    godot_binary = require_smoke_godot()
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        root = Path(temporary_directory)
+        write_gamemaker_project(root / "gamemaker", project)
+        convert_gamemaker_project(root / "gamemaker", root / "godot")
+        add_probe_autoload(root / "godot", probe)
+        result = run_converted_project(godot_binary, root / "godot")
+        output = result.stdout + result.stderr
+    case.assertEqual(result.returncode, 0, output)
+    return output
+
+
+_CREATE_RECORD_PROBE = """extends Node
+
+const GMRuntime = preload("res://gm2godot/gml_runtime.gd")
+
+var _frames = 0
+
+
+func _process(_delta):
+	_frames += 1
+	if _frames == 6:
+		var scope = GMRuntime.gml_global_scope()
+		print("RECORD " + JSON.stringify(scope.get("record", {})))
+		get_tree().quit(0)
+"""
+
+
+def assert_create_record(
+    case: unittest.TestCase, name: str, scripts: str, create: str, expected: Mapping[str, str]
+) -> None:
+    """Run an object's Create event and check the values it placed in global.record."""
+    project = GameMakerProject(
+        name=name,
+        scripts={"scr_helpers": scripts},
+        objects=(GameMakerObject("o_probe", {EVENT_CREATE: create}),),
+        rooms=(
+            GameMakerRoom(
+                "r_main",
+                layers=(InstanceLayer("Instances", 0, (RoomInstance("inst_probe", "o_probe", 0, 0),)),),
+                creation_order=("inst_probe",),
+            ),
+        ),
     )
+    output = run_project_probe(case, project, _CREATE_RECORD_PROBE)
+    for failure in ("GML runtime error", "SCRIPT ERROR", "Parse Error"):
+        case.assertNotIn(failure, output)
+    record_lines = [line for line in output.splitlines() if line.startswith("RECORD ")]
+    case.assertEqual(len(record_lines), 1, output)
+    record = json.loads(record_lines[0].removeprefix("RECORD "))
+    case.assertEqual(record, expected, output)

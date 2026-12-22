@@ -2,17 +2,13 @@
 
 from dataclasses import dataclass, field
 
-from src.conversion.json_values import JsonObject
-
-
-def _empty_json_object() -> JsonObject:
-    return {}
+from src.conversion.json_values import JsonObject, empty_json_object
 
 
 @dataclass(frozen=True)
 class GameMakerResourceParentMetadata:
     parent_path: str = ""
-    raw_data: JsonObject = field(default_factory=_empty_json_object)
+    raw_data: JsonObject = field(default_factory=empty_json_object)
     has_parent_path: bool = False
 
 

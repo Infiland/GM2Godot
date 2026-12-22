@@ -2,7 +2,6 @@ import json
 import os
 import shutil
 import sys
-import tempfile
 import threading
 import unittest
 from unittest.mock import MagicMock
@@ -14,6 +13,12 @@ from src.conversion.conversion_outcome import ConversionCounts
 from src.conversion.converter import Converter
 from src.conversion.diagnostics import DiagnosticCollector
 from src.conversion.notes import NoteConverter
+from tests.converter_test_support import (
+    ProjectBoundaryCase,
+    ProjectDirectoryCase,
+    assert_resource_counts,
+    diagnostics_for,
+)
 
 
 class TestableNoteConverter(NoteConverter):
@@ -37,13 +42,11 @@ class TestableNoteConverter(NoteConverter):
         )
 
 
-class TestNoteConverterBasic(unittest.TestCase):
+class TestNoteConverterBasic(ProjectDirectoryCase):
     """Test NoteConverter copies text files to the Godot project."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         notes_dir = os.path.join(self.gm_dir, "notes")
         os.makedirs(notes_dir)
@@ -52,17 +55,8 @@ class TestNoteConverterBasic(unittest.TestCase):
         with open(self.note_path, "w", encoding="utf-8") as f:
             f.write("This is a test note.")
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self):
-        return NoteConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(NoteConverter)
 
     def test_copies_note_to_godot(self):
         converter = self._make_converter()
@@ -106,29 +100,17 @@ class TestNoteConverterBasic(unittest.TestCase):
         self.assertEqual(counts.failed, 0)
 
 
-class TestNoteConverterManifestAccounting(unittest.TestCase):
+class TestNoteConverterManifestAccounting(ProjectDirectoryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         os.makedirs(os.path.join(self.gm_dir, "notes"))
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _make_converter(
         self,
         diagnostics: DiagnosticCollector | None = None,
     ) -> NoteConverter:
-        return NoteConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=diagnostics,
+        return self.make_converter(
+            NoteConverter, log_callback=self.logs.append, max_workers=1, diagnostics=diagnostics,
         )
 
     def _write_yyp(self, resources: list[tuple[str, str]]) -> None:
@@ -248,17 +230,7 @@ class TestNoteConverterManifestAccounting(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=1,
-                completed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=1, completed=1, skipped=1)
         self.assertTrue(
             os.path.isfile(
                 os.path.join(
@@ -279,11 +251,7 @@ class TestNoteConverterManifestAccounting(unittest.TestCase):
                 os.path.join(self.godot_dir, "notes", "note_missing_text")
             )
         )
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-NOTE-SOURCE-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-NOTE-SOURCE-UNAVAILABLE")
         self.assertEqual(len(unavailable), 1, unavailable)
         self.assertEqual(unavailable[0].resource, "note_missing_text")
 
@@ -301,12 +269,7 @@ class TestNoteConverterManifestAccounting(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, skipped=1),
-        )
+        assert_resource_counts(self, converter, requested=1, skipped=1)
         diagnostic_codes = {
             diagnostic.code for diagnostic in diagnostics.diagnostics()
         }
@@ -325,12 +288,7 @@ class TestNoteConverterManifestAccounting(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, completed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
         self.assertTrue(
             os.path.isfile(
                 os.path.join(
@@ -343,38 +301,23 @@ class TestNoteConverterManifestAccounting(unittest.TestCase):
         )
 
 
-class TestNoteConverterMissingFolder(unittest.TestCase):
+class TestNoteConverterMissingFolder(ProjectDirectoryCase):
     """When the notes folder does not exist the converter should log an error."""
 
-    def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
         # Deliberately do NOT create a notes folder
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_missing_notes_no_crash(self):
-        converter = NoteConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(NoteConverter)
         converter.convert_all()  # should not raise
         self.assertTrue(len(self.logs) > 0,
                         "Expected at least one log message for missing notes folder")
 
 
-class TestNoteConverterSubfolders(unittest.TestCase):
+class TestNoteConverterSubfolders(ProjectDirectoryCase):
     """Test that notes respect GameMaker's folder hierarchy."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         # Create a note with a .yy file that specifies a subfolder
         note_dir = os.path.join(self.gm_dir, "notes", "my_note")
@@ -384,17 +327,8 @@ class TestNoteConverterSubfolders(unittest.TestCase):
         with open(os.path.join(note_dir, "my_note.yy"), "w") as f:
             f.write('{"name": "my_note", "parent": {"name": "Design", "path": "folders/Notes/Design.yy",},}')
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self):
-        return NoteConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(NoteConverter)
 
     def test_note_in_subfolder(self):
         converter = self._make_converter()
@@ -419,36 +353,17 @@ class TestNoteConverterSubfolders(unittest.TestCase):
                         "Note without .yy should remain at root level")
 
 
-class TestNoteConverterSourceContainment(unittest.TestCase):
+class TestNoteConverterSourceContainment(ProjectBoundaryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.outside_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         self.diagnostics = DiagnosticCollector()
         os.makedirs(os.path.join(self.gm_dir, "notes"))
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-        shutil.rmtree(self.outside_dir)
-
     def _make_converter(self) -> TestableNoteConverter:
-        return TestableNoteConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            diagnostics=self.diagnostics,
-        )
+        return self.make_converter(TestableNoteConverter, log_callback=self.logs.append, diagnostics=self.diagnostics)
 
     def _source_path_rejections(self):
-        return [
-            diagnostic
-            for diagnostic in self.diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        return diagnostics_for(self.diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
 
     def _symlink(self, target: str, link_path: str) -> None:
         try:

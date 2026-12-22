@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -11,8 +10,9 @@ from src.conversion.asset_registry import AssetRegistryConverter
 from src.conversion.gml_runtime import write_gml_runtime
 from src.conversion.scripts import ScriptConverter
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
-    run_headless_scene,
+    require_smoke_godot,
+    run_smoke_scene,
+    smoke_scene_text,
     write_fixture_text as _write_text,
 )
 
@@ -41,9 +41,7 @@ def _write_script(gm_dir: Path, name: str, source: str) -> None:
 
 class TestScriptTopLevelInitializersGodot(unittest.TestCase):
     def test_two_phase_initialization_order_multiplicity_and_inheritance(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         with tempfile.TemporaryDirectory() as gm_tmp, tempfile.TemporaryDirectory() as godot_tmp:
             gm_dir = Path(gm_tmp)
@@ -131,28 +129,11 @@ class TestScriptTopLevelInitializersGodot(unittest.TestCase):
                 \tget_tree().quit(0)
                 """
             )
-            smoke_scene = textwrap.dedent(
-                """\
-                [gd_scene load_steps=2 format=3]
-
-                [ext_resource type="Script" path="res://smoke.gd" id="1"]
-
-                [node name="Smoke" type="Node"]
-                script = ExtResource("1")
-                """
-            )
+            smoke_scene = smoke_scene_text("Node", script_id="1")
             _write_text(godot_dir / "smoke.gd", smoke_script)
             _write_text(godot_dir / "smoke.tscn", smoke_scene)
 
-            try:
-                result = run_headless_scene(godot_binary, godot_dir, 'smoke.tscn', timeout=30)
-            except subprocess.TimeoutExpired as exc:
-                output = (
-                    exc.output.decode("utf-8", errors="replace")
-                    if isinstance(exc.output, bytes)
-                    else str(exc.output or "")
-                )
-                self.fail("Godot top-level initializer smoke timed out\n" + output)
+            result = run_smoke_scene(self, godot_binary, godot_dir, "top-level initializer")
 
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("SCRIPT_TOP_LEVEL_INITIALIZERS_OK", result.stdout)

@@ -17,7 +17,8 @@ from src.conversion.gml_runtime import write_gml_runtime
 from src.conversion.rooms import RoomConverter
 from src.conversion.sprites import SpriteConverter
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
+    require_smoke_godot,
+    smoke_scene_text,
     write_fixture_text as _write_text,
 )
 
@@ -367,25 +368,14 @@ def _write_probe(project_dir: Path, room_path: str) -> None:
         \tget_tree().quit(0)
         """
     )
-    scene = textwrap.dedent(
-        """\
-        [gd_scene load_steps=2 format=3]
-
-        [ext_resource type="Script" path="res://smoke.gd" id="1"]
-
-        [node name="Smoke" type="Node"]
-        script = ExtResource("1")
-        """
-    )
+    scene = smoke_scene_text("Node", script_id="1")
     _write_text(project_dir / "smoke.gd", script)
     _write_text(project_dir / "smoke.tscn", scene)
 
 
 class TestAuthoredParticlesGodot(unittest.TestCase):
     def test_authored_asset_room_lifecycle_and_cleanup(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
         version_result = subprocess.run(
             [godot_binary, "--version"],
             capture_output=True,

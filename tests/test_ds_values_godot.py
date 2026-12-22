@@ -12,25 +12,10 @@ a position past the end of the list (yyList.js).
 """
 from __future__ import annotations
 
-import json
-import tempfile
 import unittest
-from pathlib import Path
 
 from src.conversion.gml_runtime import GML_RUNTIME_SCRIPT
-from tests.gamemaker_project_support import (
-    EVENT_CREATE,
-    GameMakerObject,
-    GameMakerProject,
-    GameMakerRoom,
-    InstanceLayer,
-    RoomInstance,
-    add_probe_autoload,
-    convert_gamemaker_project,
-    run_converted_project,
-    write_gamemaker_project,
-)
-from tests.godot_test_support import find_smoke_godot_binary
+from tests.gamemaker_project_support import assert_create_record
 
 _SCRIPTS = (
     "function record(_key, _text) {\n"
@@ -43,21 +28,6 @@ _SCRIPTS = (
     ' + "/" + string(ds_grid_value_y(_grid, _x1, _y1, _x2, _y2, _value));\n'
     "}\n"
 )
-
-_PROBE = """extends Node
-
-const GMRuntime = preload("res://gm2godot/gml_runtime.gd")
-
-var _frames = 0
-
-
-func _process(_delta):
-	_frames += 1
-	if _frames == 6:
-		var scope = GMRuntime.gml_global_scope()
-		print("RECORD " + JSON.stringify(scope.get("record", {})))
-		get_tree().quit(0)
-"""
 
 # The grid holds an instance id and a string next to the fresh cells' 0.
 _CREATE = (
@@ -114,19 +84,6 @@ _CREATE = (
     "ds_list_destroy(_list);\n"
 )
 
-_PROJECT = GameMakerProject(
-    name="DsValues",
-    scripts={"scr_helpers": _SCRIPTS},
-    objects=(GameMakerObject("o_probe", {EVENT_CREATE: _CREATE}),),
-    rooms=(
-        GameMakerRoom(
-            "r_main",
-            layers=(InstanceLayer("Instances", 0, (RoomInstance("inst_probe", "o_probe", 0, 0),)),),
-            creation_order=("inst_probe",),
-        ),
-    ),
-)
-
 _EXPECTED = {
     "fresh_id": "F/-1/-1",
     "fresh_string": "F/-1/-1",
@@ -150,25 +107,7 @@ _EXPECTED = {
 
 class TestDsValuesGodot(unittest.TestCase):
     def test_grid_searches_adds_and_list_inserts_match_the_runner(self) -> None:
-        godot_binary = find_smoke_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
-
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            write_gamemaker_project(root / "gamemaker", _PROJECT)
-            convert_gamemaker_project(root / "gamemaker", root / "godot")
-            add_probe_autoload(root / "godot", _PROBE)
-            result = run_converted_project(godot_binary, root / "godot")
-            output = result.stdout + result.stderr
-
-        self.assertEqual(result.returncode, 0, output)
-        for failure in ("GML runtime error", "SCRIPT ERROR", "Parse Error"):
-            self.assertNotIn(failure, output)
-        record_lines = [line for line in output.splitlines() if line.startswith("RECORD ")]
-        self.assertEqual(len(record_lines), 1, output)
-        record = json.loads(record_lines[0].removeprefix("RECORD "))
-        self.assertEqual(record, _EXPECTED, output)
+        assert_create_record(self, "DsValues", _SCRIPTS, _CREATE, _EXPECTED)
 
     def test_grid_value_searches_use_gml_equality_not_gdscript_equality(self) -> None:
         # GDScript's == raises "Invalid operands" for an int cell and an

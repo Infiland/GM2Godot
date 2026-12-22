@@ -3,18 +3,13 @@
 import os
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from typing import Self, overload
 
-from src.conversion.json_values import JsonArray, JsonObject, JsonValue
+from src.conversion.json_values import JsonArray, JsonObject, JsonValue, json_objects, named_object_reference
 
 
 def _json_object(value: JsonValue) -> JsonObject:
     return value if isinstance(value, dict) else {}
-
-
-def _json_objects(value: JsonValue) -> list[JsonObject]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
 
 
 def room_object_at_get(value: JsonValue) -> JsonObject:
@@ -38,7 +33,7 @@ def iter_room_field_values(value: JsonValue) -> Iterator[JsonValue]:
 
 def room_object_items(value: JsonValue) -> list[JsonObject]:
     """Existing forgiving object-list projection, with fresh list/member identity."""
-    return _json_objects(value)
+    return json_objects(value)
 
 
 @dataclass(frozen=True)
@@ -115,13 +110,6 @@ def _native_optional_int(value: JsonValue) -> int | None:
     return value if isinstance(value, int) else None
 
 
-def _strict_named_reference(value: JsonValue) -> str | None:
-    if not isinstance(value, dict):
-        return None
-    name = value.get("name")
-    return name if isinstance(name, str) and name else None
-
-
 def project_room_summary_fields(
     data: JsonObject,
     settings: RoomSummarySettings,
@@ -134,7 +122,7 @@ def project_room_summary_fields(
         height=_native_int(settings.raw_settings.get("Height")),
         persistent=bool(settings.raw_settings.get("persistent", False)),
         inherit_layers=bool(data.get("inheritLayers", False)),
-        parent_room_name=_strict_named_reference(data.get("parentRoom")),
+        parent_room_name=named_object_reference(data.get("parentRoom")),
         raw_data=data,
         source_context=source_context,
     )
@@ -173,7 +161,7 @@ def _summary_layer_name(layer: JsonObject) -> str:
 def iter_room_layer_summary_fields(
     value: JsonValue, *, source_context: str
 ) -> Iterator[RoomLayerSummaryFields]:
-    for index, layer in enumerate(_json_objects(value)):
+    for index, layer in enumerate(json_objects(value)):
         yield RoomLayerSummaryFields(
             name=_summary_layer_name(layer),
             resource_type=room_strict_layer_resource_type(layer),
@@ -268,6 +256,27 @@ class _RoomRawFields:
     source_context: str = field(compare=False, repr=False)
 
 
+class _RoomField(property):
+    """A live, read-only JSON lookup. Defaults apply only when the key is absent."""
+
+    def __init__(self, key: str, default: int | float | None = None) -> None:
+        def read(room: _RoomRawFields) -> JsonValue:
+            if default is None:
+                return room.raw_data.get(key)
+            return room.raw_data.get(key, default)
+
+        super().__init__(read)
+
+    @overload
+    def __get__(self, instance: None, owner: type | None = None, /) -> Self: ...
+
+    @overload
+    def __get__(self, instance: object, owner: type | None = None, /) -> JsonValue: ...
+
+    def __get__(self, instance: object, owner: type | None = None, /) -> JsonValue | Self:
+        return super().__get__(instance, owner)
+
+
 @dataclass(frozen=True)
 class RoomLayerFields(_RoomRawFields):
     """Live named field reads, invoked only at their existing owner expressions."""
@@ -278,11 +287,11 @@ class RoomLayerFields(_RoomRawFields):
 
     @property
     def instances(self) -> list[JsonObject]:
-        return _json_objects(self.raw_data.get("instances"))
+        return json_objects(self.raw_data.get("instances"))
 
     @property
     def assets(self) -> list[JsonObject]:
-        return _json_objects(self.raw_data.get("assets"))
+        return json_objects(self.raw_data.get("assets"))
 
     @property
     def child_values(self) -> JsonValue:
@@ -294,7 +303,7 @@ class RoomLayerFields(_RoomRawFields):
 
     @property
     def children(self) -> list[JsonObject]:
-        return _json_objects(self.raw_data.get("layers") or self.raw_data.get("children") or [])
+        return json_objects(self.raw_data.get("layers") or self.raw_data.get("children") or [])
 
     @property
     def sprite_name(self) -> str | None:
@@ -310,41 +319,15 @@ class RoomLayerFields(_RoomRawFields):
     def tile_data(self) -> "RoomTileDataFields":
         return RoomTileDataFields(_json_object(self.raw_data.get("tiles")), self.source_context)
 
-    @property
-    def depth(self) -> JsonValue:
-        return self.raw_data.get('depth', 0)
-
-    @property
-    def x(self) -> JsonValue:
-        return self.raw_data.get('x', 0)
-
-    @property
-    def y(self) -> JsonValue:
-        return self.raw_data.get('y', 0)
-
-    @property
-    def hspeed(self) -> JsonValue:
-        return self.raw_data.get('hspeed', 0)
-
-    @property
-    def vspeed(self) -> JsonValue:
-        return self.raw_data.get('vspeed', 0)
-
-    @property
-    def hspeed_raw(self) -> JsonValue:
-        return self.raw_data.get("hspeed")
-
-    @property
-    def vspeed_raw(self) -> JsonValue:
-        return self.raw_data.get("vspeed")
-
-    @property
-    def grid_x(self) -> JsonValue:
-        return self.raw_data.get('gridX')
-
-    @property
-    def grid_y(self) -> JsonValue:
-        return self.raw_data.get('gridY')
+    depth = _RoomField("depth", 0)
+    x = _RoomField("x", 0)
+    y = _RoomField("y", 0)
+    hspeed = _RoomField("hspeed", 0)
+    vspeed = _RoomField("vspeed", 0)
+    hspeed_raw = _RoomField("hspeed")
+    vspeed_raw = _RoomField("vspeed")
+    grid_x = _RoomField("gridX")
+    grid_y = _RoomField("gridY")
 
     @property
     def properties(self) -> JsonValue:
@@ -354,21 +337,10 @@ class RoomLayerFields(_RoomRawFields):
     def effect_name(self) -> JsonValue:
         return self.raw_data.get("%Name") or self.raw_data.get("name")
 
-    @property
-    def effect_type(self) -> JsonValue:
-        return self.raw_data.get('effectType')
-
-    @property
-    def colour(self) -> JsonValue:
-        return self.raw_data.get('colour')
-
-    @property
-    def background_colour(self) -> JsonValue:
-        return self.raw_data.get("colour", 4278190080)
-
-    @property
-    def sprite_colour(self) -> JsonValue:
-        return self.raw_data.get("colour", 4294967295)
+    effect_type = _RoomField("effectType")
+    colour = _RoomField("colour")
+    background_colour = _RoomField("colour", 4278190080)
+    sprite_colour = _RoomField("colour", 4294967295)
 
     @property
     def background_sprite_value(self) -> JsonValue:
@@ -378,17 +350,9 @@ class RoomLayerFields(_RoomRawFields):
     def tileset_name_value(self) -> JsonValue:
         return _json_object(self.raw_data.get("tilesetId")).get("name")
 
-    @property
-    def htiled(self) -> JsonValue:
-        return self.raw_data.get('htiled')
-
-    @property
-    def vtiled(self) -> JsonValue:
-        return self.raw_data.get('vtiled')
-
-    @property
-    def stretch(self) -> JsonValue:
-        return self.raw_data.get('stretch')
+    htiled = _RoomField("htiled")
+    vtiled = _RoomField("vtiled")
+    stretch = _RoomField("stretch")
 
 
 @dataclass(frozen=True)
@@ -404,105 +368,34 @@ class RoomViewFields(_RoomRawFields):
         # A virtual dictionary can change that second value; keep it honest.
         return reference.get("name") if isinstance(reference.get("name"), str) else None
 
-    @property
-    def xview_value(self) -> JsonValue:
-        return self.raw_data.get('xview', 0)
-
-    @property
-    def yview_value(self) -> JsonValue:
-        return self.raw_data.get('yview', 0)
-
-    @property
-    def wview_value(self) -> JsonValue:
-        return self.raw_data.get('wview', 0)
-
-    @property
-    def hview_value(self) -> JsonValue:
-        return self.raw_data.get('hview', 0)
-
-    @property
-    def xport_value(self) -> JsonValue:
-        return self.raw_data.get('xport', 0)
-
-    @property
-    def yport_value(self) -> JsonValue:
-        return self.raw_data.get('yport', 0)
-
-    @property
-    def wport_value(self) -> JsonValue:
-        return self.raw_data.get('wport', 0)
-
-    @property
-    def hport_value(self) -> JsonValue:
-        return self.raw_data.get('hport', 0)
-
-    @property
-    def xview(self) -> JsonValue:
-        return self.raw_data.get('xview')
-
-    @property
-    def yview(self) -> JsonValue:
-        return self.raw_data.get('yview')
-
-    @property
-    def wview(self) -> JsonValue:
-        return self.raw_data.get('wview')
-
-    @property
-    def hview(self) -> JsonValue:
-        return self.raw_data.get('hview')
-
-    @property
-    def object_id(self) -> JsonValue:
-        return self.raw_data.get('objectId')
-
-    @property
-    def hborder(self) -> JsonValue:
-        return self.raw_data.get('hborder')
-
-    @property
-    def vborder(self) -> JsonValue:
-        return self.raw_data.get('vborder')
-
-    @property
-    def hspeed(self) -> JsonValue:
-        return self.raw_data.get('hspeed')
-
-    @property
-    def vspeed(self) -> JsonValue:
-        return self.raw_data.get('vspeed')
+    xview_value = _RoomField("xview", 0)
+    yview_value = _RoomField("yview", 0)
+    wview_value = _RoomField("wview", 0)
+    hview_value = _RoomField("hview", 0)
+    xport_value = _RoomField("xport", 0)
+    yport_value = _RoomField("yport", 0)
+    wport_value = _RoomField("wport", 0)
+    hport_value = _RoomField("hport", 0)
+    xview = _RoomField("xview")
+    yview = _RoomField("yview")
+    wview = _RoomField("wview")
+    hview = _RoomField("hview")
+    object_id = _RoomField("objectId")
+    hborder = _RoomField("hborder")
+    vborder = _RoomField("vborder")
+    hspeed = _RoomField("hspeed")
+    vspeed = _RoomField("vspeed")
 
 
 @dataclass(frozen=True)
 class RoomTransformFields(_RoomRawFields):
-
-    @property
-    def modulate_colour(self) -> JsonValue:
-        return self.raw_data.get("colour", 4294967295)
-
-    @property
-    def x(self) -> JsonValue:
-        return self.raw_data.get('x', 0)
-
-    @property
-    def y(self) -> JsonValue:
-        return self.raw_data.get('y', 0)
-
-    @property
-    def rotation(self) -> JsonValue:
-        return self.raw_data.get('rotation', 0)
-
-    @property
-    def scale_x(self) -> JsonValue:
-        return self.raw_data.get('scaleX', 1)
-
-    @property
-    def scale_y(self) -> JsonValue:
-        return self.raw_data.get('scaleY', 1)
-
-    @property
-    def colour(self) -> JsonValue:
-        return self.raw_data.get('colour')
+    modulate_colour = _RoomField("colour", 4294967295)
+    x = _RoomField("x", 0)
+    y = _RoomField("y", 0)
+    rotation = _RoomField("rotation", 0)
+    scale_x = _RoomField("scaleX", 1)
+    scale_y = _RoomField("scaleY", 1)
+    colour = _RoomField("colour")
 
     @property
     def properties(self) -> JsonValue:
@@ -533,17 +426,9 @@ class RoomInstanceFields(RoomTransformFields):
     def has_creation_code(self) -> bool:
         return bool(self.raw_data.get("hasCreationCode", False))
 
-    @property
-    def object_id(self) -> JsonValue:
-        return self.raw_data.get('objectId')
-
-    @property
-    def image_index(self) -> JsonValue:
-        return self.raw_data.get('imageIndex')
-
-    @property
-    def image_speed(self) -> JsonValue:
-        return self.raw_data.get('imageSpeed')
+    object_id = _RoomField("objectId")
+    image_index = _RoomField("imageIndex")
+    image_speed = _RoomField("imageSpeed")
 
 
 @dataclass(frozen=True)
@@ -587,29 +472,12 @@ class RoomAssetFields(RoomTransformFields):
     def inherit_item_settings(self) -> bool:
         return bool(self.raw_data.get("inheritItemSettings", False))
 
-    @property
-    def sprite_id(self) -> JsonValue:
-        return self.raw_data.get('spriteId')
-
-    @property
-    def head_position(self) -> JsonValue:
-        return self.raw_data.get('headPosition')
-
-    @property
-    def animation_speed(self) -> JsonValue:
-        return self.raw_data.get('animationSpeed')
-
-    @property
-    def animation_fps(self) -> JsonValue:
-        return self.raw_data.get('animationFPS')
-
-    @property
-    def animation_speed_type(self) -> JsonValue:
-        return self.raw_data.get('animationSpeedType')
-
-    @property
-    def inherited_item_id(self) -> JsonValue:
-        return self.raw_data.get('inheritedItemId')
+    sprite_id = _RoomField("spriteId")
+    head_position = _RoomField("headPosition")
+    animation_speed = _RoomField("animationSpeed")
+    animation_fps = _RoomField("animationFPS")
+    animation_speed_type = _RoomField("animationSpeedType")
+    inherited_item_id = _RoomField("inheritedItemId")
 
 
 @dataclass(frozen=True)
@@ -624,23 +492,15 @@ class RoomTileDataFields(_RoomRawFields):
 
     @property
     def compressed_count(self) -> int:
-        value = self.raw_data.get(self._data_key) or []
-        if isinstance(value, (str, dict, list)):
-            return len(value)
-        raise TypeError(f"object of type '{type(value).__name__}' has no len()")
+        return room_value_length(self.raw_data.get(self._data_key) or [])
 
     @property
     def compressed_data(self) -> JsonArray:
         value = self.raw_data.get(self._data_key)
         return value if isinstance(value, list) else []
 
-    @property
-    def width(self) -> JsonValue:
-        return self.raw_data.get('SerialiseWidth', 0)
-
-    @property
-    def height(self) -> JsonValue:
-        return self.raw_data.get('SerialiseHeight', 0)
+    width = _RoomField("SerialiseWidth", 0)
+    height = _RoomField("SerialiseHeight", 0)
 
     @property
     def data_format(self) -> JsonValue:
@@ -702,25 +562,11 @@ class RoomPhysicsSettingsFields:
 
 @dataclass(frozen=True)
 class RoomArchitectureLayerFields(_RoomRawFields):
-    @property
-    def htiled(self) -> JsonValue:
-        return self.raw_data.get("htiled", False)
-
-    @property
-    def vtiled(self) -> JsonValue:
-        return self.raw_data.get("vtiled", False)
-
-    @property
-    def stretch(self) -> JsonValue:
-        return self.raw_data.get("stretch", False)
-
-    @property
-    def hspeed(self) -> JsonValue:
-        return self.raw_data.get("hspeed")
-
-    @property
-    def vspeed(self) -> JsonValue:
-        return self.raw_data.get("vspeed")
+    htiled = _RoomField("htiled", False)
+    vtiled = _RoomField("vtiled", False)
+    stretch = _RoomField("stretch", False)
+    hspeed = _RoomField("hspeed")
+    vspeed = _RoomField("vspeed")
 
 
 def room_value_length(value: JsonValue) -> int:
@@ -731,16 +577,12 @@ def room_value_length(value: JsonValue) -> int:
 
 @dataclass(frozen=True)
 class RoomSceneRootFields(_RoomRawFields):
-    @property
-    def volume(self) -> JsonValue:
-        return self.raw_data.get("volume", 1.0)
+    volume = _RoomField("volume", 1.0)
 
 
 @dataclass(frozen=True)
 class RoomNamedReferenceFields(_RoomRawFields):
-    @property
-    def name_value(self) -> JsonValue:
-        return self.raw_data.get("name")
+    name_value = _RoomField("name")
 
 
 def room_item_name_value(item: JsonObject) -> JsonValue:

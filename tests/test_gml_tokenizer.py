@@ -16,6 +16,13 @@ def _token_fields(
 
 
 class TestGMLTokenizerLineColumns(unittest.TestCase):
+    def test_non_ascii_digit_cannot_start_a_number(self) -> None:
+        for digit in ("²", "٣", "９"):
+            with self.subTest(digit=digit), self.assertRaisesRegex(
+                GMLTranspileError, "Malformed numeric literal at line 2, column 3"
+            ):
+                tokenize_gml_source(f"var x =\n  {digit};")
+
     def test_public_tokens_preserve_exact_lf_crlf_cr_and_mixed_positions(self) -> None:
         cases = {
             "lf": (

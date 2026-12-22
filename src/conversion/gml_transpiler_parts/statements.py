@@ -1,8 +1,8 @@
-# pyright: reportUnusedFunction=false, reportUnusedClass=false
 from __future__ import annotations
 
 import json
-from typing import Callable, Iterable, Mapping, MutableMapping, MutableSet, TypeGuard
+from dataclasses import dataclass
+from typing import Callable, Iterable, Literal, Mapping, MutableMapping, MutableSet, TypeGuard
 
 from .constants import (
     BUILTIN_ARRAY_VARIABLES,
@@ -120,1145 +120,266 @@ def transpile_statement(
 ) -> list[str]:
     if not statement:
         return []
-
-    if local_names is None:
-        local_names = set()
-    if declared_local_names is None:
-        declared_local_names = set()
-    scope_context = normalize_scope_context(scope_context)
-    macro_values = macro_values or {}
-    generated_counter = generated_counter if generated_counter is not None else [0]
-
-    if statement == "return":
-        _reject_finally_control_flow(finally_depth)
-        if return_depth <= 0:
-            raise GMLTranspileError("return used outside a function or method")
-        if control_flow_capture is not None and control_flow_capture.capture_return:
-            return _captured_control_flow_lines(control_flow_capture, "return")
-        return [_UNDEFINED_RETURN]
-    if statement.startswith("return "):
-        _reject_finally_control_flow(finally_depth)
-        if return_depth <= 0:
-            raise GMLTranspileError("return used outside a function or method")
-        prelude_lines, return_source = _lower_mutation_expressions(
-            statement[7:].strip(),
-            local_names,
-            instance_variables,
-            enum_values,
-            enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
-            generated_counter=generated_counter,
-        )
-        return_value = transpile_gml_expression(
-            return_source,
-            local_names,
-            enum_values,
-            enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
-        )
-        if control_flow_capture is not None and control_flow_capture.capture_return:
-            return [
-                *prelude_lines,
-                *_captured_control_flow_lines(control_flow_capture, "return", return_value),
-            ]
-        return [*prelude_lines, f"return {return_value}"]
-    if statement == "break":
-        _reject_finally_control_flow(finally_depth)
-        if loop_depth <= 0:
-            raise GMLTranspileError("break used outside a loop")
-        if (
-            control_flow_capture is not None
-            and control_flow_capture.capture_break
-            and loop_depth == control_flow_capture.loop_depth
-        ):
-            return _captured_control_flow_lines(control_flow_capture, "break")
-        return ["break"]
-    if statement == "continue":
-        _reject_finally_control_flow(finally_depth)
-        if continue_depth <= 0:
-            raise GMLTranspileError("continue used outside a loop")
-        if (
-            control_flow_capture is not None
-            and control_flow_capture.capture_continue
-            and continue_depth == control_flow_capture.continue_depth
-        ):
-            return _captured_control_flow_lines(control_flow_capture, "continue")
-        return ["continue"]
-    if statement == "exit":
-        _reject_finally_control_flow(finally_depth)
-        if control_flow_capture is not None and control_flow_capture.capture_exit:
-            return _captured_control_flow_lines(control_flow_capture, "exit")
-        # A function that exits gives undefined, like one that returns no value.
-        return [_UNDEFINED_RETURN if return_depth > 0 else "return"]
-    event_inherited_lines = _transpile_event_inherited_statement(statement, inherited_event_call)
-    if event_inherited_lines is not None:
-        return event_inherited_lines
-    if statement == "throw":
-        raise GMLTranspileError("throw requires an expression")
-    if statement.startswith("throw "):
-        prelude_lines, thrown_source = _lower_mutation_expressions(
-            statement[6:].strip(),
-            local_names,
-            instance_variables,
-            enum_values,
-            enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
-            generated_counter=generated_counter,
-        )
-        thrown_value = transpile_gml_expression(
-            thrown_source,
-            local_names,
-            enum_values,
-            enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
-        )
-        if control_flow_capture is not None and control_flow_capture.capture_throw:
-            return [
-                *prelude_lines,
-                *_captured_control_flow_lines(
-                    control_flow_capture,
-                    "throw",
-                    f"GMRuntime.gml_throw({thrown_value})",
-                ),
-            ]
-        if return_depth > 0:
-            return [*prelude_lines, f"return GMRuntime.gml_throw({thrown_value})"]
-        return [
-            *prelude_lines,
-            f"GMRuntime.gml_throw({thrown_value})",
-            "return",
-        ]
-
+    emitter = _StatementEmitter(
+        local_names if local_names is not None else set(),
+        instance_variables, enum_values, enum_names, normalize_scope_context(scope_context),
+        macro_values or {}, generated_counter if generated_counter is not None else [0],
+    )
+    control = emitter.control_flow(
+        statement, loop_depth, continue_depth, return_depth, finally_depth, control_flow_capture,
+    )
+    if control is not None:
+        return control
+    inherited = _transpile_event_inherited_statement(statement, inherited_event_call)
+    if inherited is not None:
+        return inherited
     if statement.startswith("delete "):
-        target_source = statement[7:].strip()
-        reject_constant_assignment_target_name(target_source, macro_values.keys())
-        target_expr = parse_gml_expression(
-            target_source,
-            enum_values,
-            enum_names,
-            macro_values=macro_values,
-            scope_context=scope_context,
-        )
-        reject_enum_assignment_target(target_expr, enum_names)
-        reject_readonly_builtin_assignment_target(target_expr, local_names)
-        if isinstance(target_expr, _Name):
-            reject_asset_identifier_name(target_expr.value, scope_context)
-        static_target = _static_scope_assignment_parts(target_expr, scope_context)
-        if static_target is not None:
-            static_scope, member_name = static_target
-            return [f"GMRuntime.gml_struct_set({static_scope}, {member_name}, GMRuntime.gml_undefined())"]
-        global_target = _global_scope_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context,
-        )
-        if global_target is not None:
-            global_scope, member_name = global_target
-            return [f"GMRuntime.gml_struct_set({global_scope}, {member_name}, GMRuntime.gml_undefined())"]
-        dynamic_target = _dynamic_instance_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context,
-        )
-        if dynamic_target is not None:
-            instance_target, member_name = dynamic_target
-            return [
-                "GMRuntime.gml_variable_instance_set("
-                f"{instance_target}, {member_name}, GMRuntime.gml_undefined())"
-            ]
-        delete_lines = _delete_target_lines(target_expr, local_names, scope_context)
-        if delete_lines is not None:
-            return delete_lines
-        if not isinstance(target_expr, _Name):
-            raise GMLTranspileError("delete can only be used with variables")
-        scoped_target = _scoped_instance_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context,
-        )
-        if scoped_target is not None:
-            instance_target, member_name = scoped_target
-            return [
-                "GMRuntime.gml_variable_instance_set("
-                f"{instance_target}, {member_name}, GMRuntime.gml_undefined())"
-            ]
-        target = emit_gml_expression(target_expr, local_names, scope_context=scope_context).text
-        return [f"{target} = GMRuntime.gml_undefined()"]
-
+        expr = emitter.parse_target(statement[7:].strip(), mode="statement")
+        return _delete_target_lines(expr, emitter.local_names, emitter.scope)
     if statement.startswith("var "):
-        return _transpile_var_statement(
-            statement[4:].strip(),
-            local_names,
-            declared_local_names,
-            instance_variables,
-            enum_values,
-            enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
-            generated_counter=generated_counter,
+        declared: MutableSet[str] = declared_local_names if declared_local_names is not None else set()
+        return emitter.declare(statement[4:].strip(), declared)
+    if increment := _parse_increment_expression(statement):
+        target, delta, _ = increment
+        return emitter.increment(target, delta)
+    if assignment := split_assignment(statement):
+        return emitter.assign(*assignment)
+    prelude, value = emitter.value(statement)
+    return [*prelude, value]
+
+
+@dataclass(frozen=True)
+class _StatementEmitter:
+    """Share name bindings and the temporary counter through nested expressions."""
+
+    local_names: MutableSet[str]
+    instance_variables: MutableSet[str] | None
+    enum_values: MutableMapping[str, dict[str, int]] | None
+    enum_names: Iterable[str] | None
+    scope: _ScopeContext
+    macros: Mapping[str, str]
+    counter: list[int]
+
+    def control_flow(
+        self, statement: str, loop_depth: int, continue_depth: int, return_depth: int,
+        finally_depth: int, capture: ControlFlowCapture | None,
+    ) -> list[str] | None:
+        if statement == "return" or statement.startswith("return "):
+            _reject_finally_control_flow(finally_depth)
+            if return_depth <= 0:
+                raise GMLTranspileError("return used outside a function or method")
+            prelude: list[str] = []
+            value = "GMRuntime.gml_undefined()"
+            if statement != "return":
+                prelude, value = self.value(statement[7:].strip())
+            if capture is not None and capture.capture_return:
+                return [*prelude, *_captured_control_flow_lines(capture, "return", value)]
+            return [*prelude, f"return {value}"]
+        if statement in ("break", "continue"):
+            _reject_finally_control_flow(finally_depth)
+            depth = loop_depth if statement == "break" else continue_depth
+            if depth <= 0:
+                raise GMLTranspileError(f"{statement} used outside a loop")
+            if capture is not None and _capture_handles_kind(capture, statement):
+                captured_depth = capture.loop_depth if statement == "break" else capture.continue_depth
+                if depth == captured_depth:
+                    return _captured_control_flow_lines(capture, statement)
+            return [statement]
+        if statement == "exit":
+            _reject_finally_control_flow(finally_depth)
+            if capture is not None and capture.capture_exit:
+                return _captured_control_flow_lines(capture, "exit")
+            return [_UNDEFINED_RETURN if return_depth > 0 else "return"]
+        if statement == "throw":
+            raise GMLTranspileError("throw requires an expression")
+        if statement.startswith("throw "):
+            prelude, value = self.value(statement[6:].strip())
+            thrown = f"GMRuntime.gml_throw({value})"
+            if capture is not None and capture.capture_throw:
+                return [*prelude, *_captured_control_flow_lines(capture, "throw", thrown)]
+            if return_depth > 0:
+                return [*prelude, f"return {thrown}"]
+            return [*prelude, thrown, "return"]
+        return None
+
+    def declare(self, statement: str, declared: MutableSet[str]) -> list[str]:
+        lines: list[str] = []
+        enum_names = frozenset(self.enum_names or ())
+        for declaration in split_top_level(statement, ","):
+            declaration = declaration.strip()
+            if not declaration:
+                continue
+            assignment = split_assignment(declaration)
+            if assignment is not None and assignment[1] not in ("=", ":="):
+                raise GMLTranspileError("Variable declarations only support simple assignments")
+            name = declaration if assignment is None else assignment[0].strip()
+            validate_gml_identifier(name)
+            reject_asset_identifier_name(name, self.scope)
+            reject_constant_declaration_name(name, self.macros.keys())
+            if name in enum_names:
+                raise GMLTranspileError("Cannot redeclare enum")
+            value = "GMRuntime.gml_undefined()"
+            if assignment is not None:
+                prelude, value = self.assignment_value(assignment[2])
+                lines.extend(prelude)
+            prefix = "" if name in declared else "var "
+            lines.append(f"{prefix}{sanitize_gdscript_identifier(name)} = {value}")
+            self.local_names.add(name)
+            declared.add(name)
+        return lines
+
+    def value(self, source: str) -> tuple[list[str], str]:
+        prelude, source = self.lower_mutations(source)
+        return prelude, transpile_gml_expression(
+            source, self.local_names, self.enum_values, self.enum_names,
+            scope_context=self.scope, macro_values=self.macros,
         )
 
-    increment = _parse_increment_statement(statement)
-    if increment is not None:
-        target, delta = increment
-        helper = "gml_add" if delta > 0 else "gml_sub"
-        reject_constant_assignment_target_name(target, macro_values.keys())
-        target_expr = parse_gml_expression(
-            target,
-            enum_values,
-            enum_names,
-            macro_values=macro_values,
-            scope_context=scope_context,
+    def lower_mutations(self, source: str) -> tuple[list[str], str]:
+        prelude: list[str] = []
+        while mutation := _find_next_mutation_expression(source):
+            start, end, target, delta, mode = mutation
+            lines, replacement = self.increment_value(target, delta, mode)
+            prelude.extend(lines)
+            source = source[:start] + replacement + source[end:]
+        return prelude, source
+
+    def parse_target(
+        self, source: str, *, mode: Literal["expression", "statement", "increment"],
+    ) -> _Expression:
+        reject_constant_assignment_target_name(source, self.macros.keys())
+        expr = parse_gml_expression(
+            source, self.enum_values, self.enum_names, macro_values=self.macros, scope_context=self.scope,
         )
-        reject_enum_assignment_target(target_expr, enum_names)
-        if not _is_increment_target_expression(target_expr):
+        if mode == "expression":
+            expr = unwrap_grouped_expression(expr)
+        reject_enum_assignment_target(expr, self.enum_names)
+        if mode == "increment" and not _is_increment_target_expression(expr):
             raise GMLTranspileError("Increment target must be assignable")
-        reject_readonly_builtin_assignment_target(target_expr, local_names)
-        if isinstance(target_expr, _Name):
-            reject_asset_identifier_name(target_expr.value, scope_context)
-        static_target = _static_scope_assignment_parts(target_expr, scope_context)
-        if static_target is not None:
-            static_scope, member_name = static_target
-            current_value = f"GMRuntime.gml_struct_get({static_scope}, {member_name})"
-            return [
-                f"GMRuntime.gml_struct_set({static_scope}, {member_name}, "
-                f"GMRuntime.{helper}({current_value}, 1))"
-            ]
-        global_target = _global_scope_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context,
-        )
-        if global_target is not None:
-            global_scope, member_name = global_target
-            current_value = _global_scope_read(global_scope, member_name)
-            return [_global_scope_write(global_scope, member_name, f"GMRuntime.{helper}({current_value}, 1)")]
-        motion_target = _motion_assignment_parts(target_expr, local_names, scope_context)
-        if motion_target is not None:
-            instance_target, member_name = motion_target
-            current_value = _motion_current_value(instance_target, member_name, scope_context)
-            return [
-                f"GMRuntime.gml_motion_set_{member_name}("
-                f"{instance_target}, GMRuntime.{helper}({current_value}, 1))"
-            ]
-        dynamic_target = _dynamic_instance_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context,
-        )
-        if dynamic_target is not None:
-            instance_target, member_name = dynamic_target
-            current_value = f"GMRuntime.gml_variable_instance_get({instance_target}, {member_name})"
-            return [
-                "GMRuntime.gml_variable_instance_set("
-                f"{instance_target}, {member_name}, "
-                f"GMRuntime.{helper}({current_value}, 1))"
-            ]
-        scoped_target = _scoped_instance_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context,
-        )
-        if scoped_target is not None:
-            instance_target, member_name = scoped_target
-            current_value = f"GMRuntime.gml_variable_instance_get({instance_target}, {member_name})"
-            return [
-                "GMRuntime.gml_variable_instance_set("
-                f"{instance_target}, {member_name}, "
-                f"GMRuntime.{helper}({current_value}, 1))"
-            ]
-        if _is_alarm_array_access(target_expr, local_names):
-            index = _alarm_array_index(target_expr, local_names, scope_context)
-            prelude_lines: list[str] = []
-            index = cache_assignment_part(
-                prelude_lines,
-                target_expr.index,
-                index,
-                generated_counter,
-                "_gml_alarm_index",
-            )
-            current_value = _alarm_array_get(scope_context, index)
-            return [
-                *prelude_lines,
-                _alarm_array_set(
-                    scope_context,
-                    index,
-                    f"GMRuntime.{helper}({current_value}, 1)",
-                ),
-            ]
-        selector_target = _selector_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context=scope_context,
-        )
-        if selector_target is not None:
-            container, key = selector_target
-            prelude_lines: list[str] = []
-            if isinstance(target_expr, _Member):
-                container = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.target,
-                    container,
-                    generated_counter,
-                    "_gml_selector_target",
-                )
-            current_value = next_generated_name_from_counter(
-                generated_counter,
-                "_gml_selector_value",
-            )
-            return [
-                *prelude_lines,
-                f"GMRuntime.gml_selector_update({container}, {key}, "
-                f"func({current_value}): return GMRuntime.{helper}({current_value}, 1))",
-            ]
-        if isinstance(target_expr, _Index):
-            container = emit_gml_expression(
-                target_expr.target,
-                local_names,
-                scope_context=scope_context,
-            ).text
-            index = emit_gml_expression(
-                target_expr.index,
-                local_names,
-                scope_context=scope_context,
-            ).text
-            prelude_lines: list[str] = []
-            container = cache_assignment_part(
-                prelude_lines,
-                target_expr.target,
-                container,
-                generated_counter,
-                "_gml_array_target",
-            )
-            index = cache_assignment_part(
-                prelude_lines,
-                target_expr.index,
-                index,
-                generated_counter,
-                "_gml_array_index",
-            )
-            current_value = f"GMRuntime.gml_array_get({container}, {index})"
-            return [
-                *prelude_lines,
-                f"GMRuntime.gml_array_set({container}, {index}, "
-                f"GMRuntime.{helper}({current_value}, 1))",
-            ]
-        if isinstance(target_expr, _ArrayRefAccess):
-            container = emit_gml_expression(
-                target_expr.target,
-                local_names,
-                scope_context=scope_context,
-            ).text
-            index = emit_gml_expression(
-                target_expr.index,
-                local_names,
-                scope_context=scope_context,
-            ).text
-            prelude_lines: list[str] = []
-            container = cache_assignment_part(
-                prelude_lines,
-                target_expr.target,
-                container,
-                generated_counter,
-                "_gml_array_target",
-            )
-            index = cache_assignment_part(
-                prelude_lines,
-                target_expr.index,
-                index,
-                generated_counter,
-                "_gml_array_index",
-            )
-            current_value = f"GMRuntime.gml_array_get({container}, {index})"
-            return [
-                *prelude_lines,
-                f"GMRuntime.gml_array_set({container}, {index}, "
-                f"GMRuntime.{helper}({current_value}, 1))",
-            ]
-        struct_target = _struct_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context=scope_context,
-        )
-        if struct_target is not None:
-            container, key = struct_target
-            prelude_lines: list[str] = []
-            if isinstance(target_expr, _StructAccess):
-                container = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.target,
-                    container,
-                    generated_counter,
-                    "_gml_struct_target",
-                )
-                key = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.key,
-                    key,
-                    generated_counter,
-                    "_gml_struct_key",
-                )
-            elif isinstance(target_expr, _Member):
-                container = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.target,
-                    container,
-                    generated_counter,
-                    "_gml_struct_target",
-                )
-            current_value = f"GMRuntime.gml_struct_get({container}, {key})"
-            return [
-                *prelude_lines,
-                f"GMRuntime.gml_struct_set({container}, {key}, "
-                f"GMRuntime.{helper}({current_value}, 1))"
-            ]
-        ds_map_target = _ds_map_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context=scope_context,
-        )
-        if ds_map_target is not None:
-            container, key = ds_map_target
-            prelude_lines = []
-            if isinstance(target_expr, _DSMapAccess):
-                container = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.target,
-                    container,
-                    generated_counter,
-                    "_gml_map_target",
-                )
-                key = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.key,
-                    key,
-                    generated_counter,
-                    "_gml_map_key",
-                )
-            current_value = f"GMRuntime.gml_ds_map_find_value({container}, {key})"
-            return [
-                *prelude_lines,
-                f"GMRuntime.gml_ds_map_set({container}, {key}, "
-                f"GMRuntime.{helper}({current_value}, 1))"
-            ]
-        ds_list_target = _ds_list_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context=scope_context,
-        )
-        if ds_list_target is not None:
-            container, index = ds_list_target
-            prelude_lines = []
-            if isinstance(target_expr, _DSListAccess):
-                container = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.target,
-                    container,
-                    generated_counter,
-                    "_gml_list_target",
-                )
-                index = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.index,
-                    index,
-                    generated_counter,
-                    "_gml_list_index",
-                )
-            current_value = f"GMRuntime.gml_ds_list_find_value({container}, {index})"
-            return [
-                *prelude_lines,
-                f"GMRuntime.gml_ds_list_set({container}, {index}, "
-                f"GMRuntime.{helper}({current_value}, 1))"
-            ]
-        ds_grid_target = _ds_grid_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context=scope_context,
-        )
-        if ds_grid_target is not None:
-            container, x_index, y_index = ds_grid_target
-            prelude_lines = []
-            if isinstance(target_expr, _DSGridAccess):
-                container = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.target,
-                    container,
-                    generated_counter,
-                    "_gml_grid_target",
-                )
-                x_index = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.x_index,
-                    x_index,
-                    generated_counter,
-                    "_gml_grid_x",
-                )
-                y_index = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.y_index,
-                    y_index,
-                    generated_counter,
-                    "_gml_grid_y",
-                )
-            current_value = f"GMRuntime.gml_ds_grid_get({container}, {x_index}, {y_index})"
-            return [
-                *prelude_lines,
-                f"GMRuntime.gml_ds_grid_set({container}, {x_index}, {y_index}, "
-                f"GMRuntime.{helper}({current_value}, 1))"
-            ]
-        target = emit_gml_expression(target_expr, local_names, scope_context=scope_context).text
-        return [f"{target} = GMRuntime.{helper}({target}, 1)"]
+        reject_readonly_builtin_assignment_target(expr, self.local_names)
+        if isinstance(expr, _Name):
+            reject_asset_identifier_name(expr.value, self.scope)
+        return expr
 
-    assignment = split_assignment(statement)
-    if assignment is not None:
-        target, operator, value = assignment
-        target_prelude_lines, target = _lower_simple_array_index_postincrement_target(
-            target,
-            local_names,
-            instance_variables,
-            enum_values,
-            enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
-            generated_counter=generated_counter,
+    def increment(self, target: str, delta: _IncrementDelta) -> list[str]:
+        expr = self.parse_target(target, mode="increment")
+        prelude: list[str] = []
+        destination = _assignment_target(
+            target, expr, self.local_names, self.instance_variables, self.scope, self.counter, prelude, mode="increment",
         )
+        return _assignment_lines(destination, "+=" if delta > 0 else "-=", "1", prelude, [], self.counter)
+
+    def increment_value(
+        self, target: str, delta: _IncrementDelta, mode: _IncrementMode,
+    ) -> tuple[list[str], str]:
+        expr = self.parse_target(target, mode="expression")
+        if not _is_increment_target_expression(expr):
+            raise GMLTranspileError("Increment expression target must be assignable")
+        prelude: list[str] = []
+        destination = _assignment_target(
+            target, expr, self.local_names, self.instance_variables, self.scope, self.counter, prelude,
+        )
+        helper = "gml_add" if delta > 0 else "gml_sub"
+        result = _next_expression_generated_name(self.counter, "_gm2gd_mutation_value", self.local_names)
+        if mode == "postfix":
+            return [
+                *prelude,
+                f"var {result} = {destination.read}",
+                *destination.write(f"GMRuntime.{helper}({result}, 1)"),
+            ], result
+        return [
+            *prelude,
+            f"var {result} = GMRuntime.{helper}({destination.read}, 1)",
+            *destination.write(result),
+        ], result
+
+    def assign(self, target: str, operator: str, value: str) -> list[str]:
+        prelude: list[str] = []
+        if _has_postincrement_index(target):
+            prelude, target = self.lower_mutations(target)
         if split_assignment(value) is not None:
             if operator not in ("=", ":="):
                 raise GMLTranspileError("Chained compound assignments are not supported")
-            assignment_lines, _assigned_value = _transpile_assignment_expression_to_temp(
-                f"{target} {operator} {value}",
-                local_names,
-                instance_variables,
-                enum_values=enum_values,
-                enum_names=enum_names,
-                scope_context=scope_context,
-                macro_values=macro_values,
-                generated_counter=generated_counter,
-                result_required=False,
-            )
-            return [*target_prelude_lines, *assignment_lines]
-        increment_value = _parse_increment_expression(value)
-        if operator in ("=", ":=") and increment_value is not None:
-            increment_target, increment_delta, increment_mode = increment_value
-            increment_expr = parse_gml_expression(
-                increment_target,
-                enum_values,
-                enum_names,
-                macro_values=macro_values,
-                scope_context=scope_context,
-            )
-            if not _is_increment_target_expression(increment_expr):
-                raise GMLTranspileError("Increment expression target must be assignable")
-            increment_value_text = emit_gml_expression(
-                increment_expr,
-                local_names,
-                scope_context=scope_context,
-            ).text
-            prelude_lines: list[str] = []
-            assigned_value = increment_value_text
-            if increment_mode == "postfix":
-                assigned_value = next_generated_name_from_counter(
-                    generated_counter,
-                    "_gml_increment_value",
-                )
-                prelude_lines.append(f"var {assigned_value} = {increment_value_text}")
-                local_names.add(assigned_value)
-            suffix = "++" if increment_delta > 0 else "--"
-            increment_lines = transpile_statement(
-                f"{increment_target}{suffix}",
-                local_names,
-                declared_local_names,
-                instance_variables,
-                loop_depth=loop_depth,
-                continue_depth=continue_depth,
-                return_depth=return_depth,
-                finally_depth=finally_depth,
-                enum_values=enum_values,
-                enum_names=enum_names,
-                scope_context=scope_context,
-                inherited_event_call=inherited_event_call,
-                macro_values=macro_values,
-                generated_counter=generated_counter,
-            )
-            assignment_lines = _transpile_assignment_to_emitted_value(
-                target,
-                assigned_value,
-                local_names,
-                instance_variables,
-                enum_values=enum_values,
-                enum_names=enum_names,
-                scope_context=scope_context,
-                macro_values=macro_values,
-                generated_counter=generated_counter,
-            )
-            return [
-                *target_prelude_lines,
-                *prelude_lines,
-                *increment_lines,
-                *assignment_lines,
-            ]
-        reject_constant_assignment_target_name(target, macro_values.keys())
-        target_expr = parse_gml_expression(
-            target,
-            enum_values,
-            enum_names,
-            macro_values=macro_values,
-            scope_context=scope_context,
-        )
-        reject_enum_assignment_target(target_expr, enum_names)
-        reject_readonly_builtin_assignment_target(target_expr, local_names)
-        if isinstance(target_expr, _Name):
-            reject_asset_identifier_name(target_expr.value, scope_context)
-        static_target = _static_scope_assignment_parts(target_expr, scope_context)
-        global_target = _global_scope_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context,
-        )
-        scoped_target = _scoped_instance_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context,
-        )
-        dynamic_target = _dynamic_instance_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context,
-        )
-        value_prelude_lines, value_source = _lower_mutation_expressions(
-            value,
-            local_names,
-            instance_variables,
-            enum_values,
-            enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
-            generated_counter=generated_counter,
-        )
-        value = transpile_gml_expression(
-            value_source,
-            local_names,
-            enum_values,
-            enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
-        )
-        prelude_lines = [
-            *target_prelude_lines,
-            *([] if operator == "??=" else value_prelude_lines),
-        ]
-        if static_target is not None:
-            static_scope, member_name = static_target
-            if operator in ("=", ":="):
-                return [*prelude_lines, f"GMRuntime.gml_struct_set({static_scope}, {member_name}, {value})"]
-            current_value = f"GMRuntime.gml_struct_get({static_scope}, {member_name})"
-            if operator == "??=":
-                return _nullish_assignment_lines(
-                    prelude_lines,
-                    current_value,
-                    value_prelude_lines,
-                    [f"GMRuntime.gml_struct_set({static_scope}, {member_name}, {value})"],
-                )
-            if operator in COMPOUND_RUNTIME_FUNCTIONS:
-                helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-                return [
-                    *prelude_lines,
-                    f"GMRuntime.gml_struct_set({static_scope}, {member_name}, "
-                    f"GMRuntime.{helper}({current_value}, {value}))"
-                ]
-            raise GMLTranspileError("Unsupported static assignment operator")
-        if global_target is not None:
-            global_scope, member_name = global_target
-            if operator in ("=", ":="):
-                return [*prelude_lines, _global_scope_write(global_scope, member_name, value)]
-            current_value = _global_scope_read(global_scope, member_name)
-            if operator == "??=":
-                return _nullish_assignment_lines(
-                    prelude_lines,
-                    current_value,
-                    value_prelude_lines,
-                    [_global_scope_write(global_scope, member_name, value)],
-                )
-            if operator in COMPOUND_RUNTIME_FUNCTIONS:
-                helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-                return [
-                    *prelude_lines,
-                    _global_scope_write(global_scope, member_name, f"GMRuntime.{helper}({current_value}, {value})"),
-                ]
-            raise GMLTranspileError("Unsupported global assignment operator")
-        motion_target = _motion_assignment_parts(target_expr, local_names, scope_context)
-        if motion_target is not None:
-            instance_target, member_name = motion_target
-            if operator == "??=":
-                return _nullish_assignment_lines(
-                    prelude_lines,
-                    _motion_current_value(instance_target, member_name, scope_context),
-                    value_prelude_lines,
-                    [f"GMRuntime.gml_motion_set_{member_name}({instance_target}, {value})"],
-                )
-            return [
-                *prelude_lines,
-                *_motion_assignment_lines(
-                    instance_target,
-                    member_name,
-                    operator,
-                    value,
-                    scope_context,
-                ),
-            ]
-        if dynamic_target is not None:
-            instance_target, member_name = dynamic_target
-            if operator in ("=", ":="):
-                return [
-                    *prelude_lines,
-                    "GMRuntime.gml_variable_instance_set("
-                    f"{instance_target}, {member_name}, {value})"
-                ]
-            current_value = f"GMRuntime.gml_variable_instance_get({instance_target}, {member_name})"
-            if operator == "??=":
-                return _nullish_assignment_lines(
-                    prelude_lines,
-                    current_value,
-                    value_prelude_lines,
-                    [
-                        "GMRuntime.gml_variable_instance_set("
-                        f"{instance_target}, {member_name}, {value})"
-                    ],
-                )
-            if operator in COMPOUND_RUNTIME_FUNCTIONS:
-                helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-                return [
-                    *prelude_lines,
-                    "GMRuntime.gml_variable_instance_set("
-                    f"{instance_target}, {member_name}, "
-                    f"GMRuntime.{helper}({current_value}, {value}))"
-                ]
-            raise GMLTranspileError("Unsupported dynamic instance assignment operator")
-        if scoped_target is not None:
-            instance_target, member_name = scoped_target
-            if operator in ("=", ":="):
-                return [
-                    *prelude_lines,
-                    "GMRuntime.gml_variable_instance_set("
-                    f"{instance_target}, {member_name}, {value})"
-                ]
-            current_value = f"GMRuntime.gml_variable_instance_get({instance_target}, {member_name})"
-            if operator == "??=":
-                return _nullish_assignment_lines(
-                    prelude_lines,
-                    current_value,
-                    value_prelude_lines,
-                    [
-                        "GMRuntime.gml_variable_instance_set("
-                        f"{instance_target}, {member_name}, {value})"
-                    ],
-                )
-            if operator in COMPOUND_RUNTIME_FUNCTIONS:
-                helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-                return [
-                    *prelude_lines,
-                    "GMRuntime.gml_variable_instance_set("
-                    f"{instance_target}, {member_name}, "
-                    f"GMRuntime.{helper}({current_value}, {value}))"
-                ]
-            raise GMLTranspileError("Unsupported scoped instance assignment operator")
-        if _is_alarm_array_access(target_expr, local_names):
-            index = _alarm_array_index(target_expr, local_names, scope_context)
-            if operator in ("=", ":="):
-                return [*prelude_lines, _alarm_array_set(scope_context, index, value)]
-            index = cache_assignment_part(
-                prelude_lines,
-                target_expr.index,
-                index,
-                generated_counter,
-                "_gml_alarm_index",
-            )
-            current_value = _alarm_array_get(scope_context, index)
-            if operator == "??=":
-                return _nullish_assignment_lines(
-                    prelude_lines,
-                    current_value,
-                    value_prelude_lines,
-                    [_alarm_array_set(scope_context, index, value)],
-                )
-            if operator in COMPOUND_RUNTIME_FUNCTIONS:
-                helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-                return [
-                    *prelude_lines,
-                    _alarm_array_set(
-                        scope_context,
-                        index,
-                        f"GMRuntime.{helper}({current_value}, {value})",
-                    ),
-                ]
-            raise GMLTranspileError("Unsupported alarm assignment operator")
-        _record_instance_assignment(target, local_names, instance_variables)
-        array_writeback_lines = _member_backed_array_assignment_lines(
-            target_expr,
-            local_names,
-            instance_variables,
-            scope_context,
-            generated_counter,
-            value,
-            operator,
-            prelude_lines,
-            value_prelude_lines,
-        )
-        if array_writeback_lines is not None:
-            return array_writeback_lines
-        target = emit_gml_expression(target_expr, local_names, scope_context=scope_context).text
-        if isinstance(target_expr, _Index):
-            container = emit_gml_expression(
-                target_expr.target,
-                local_names,
-                scope_context=scope_context,
-            ).text
-            index = emit_gml_expression(
-                target_expr.index,
-                local_names,
-                scope_context=scope_context,
-            ).text
-            if operator in ("=", ":="):
-                return [*prelude_lines, f"GMRuntime.gml_array_set({container}, {index}, {value})"]
-            container = cache_assignment_part(
-                prelude_lines,
-                target_expr.target,
-                container,
-                generated_counter,
-                "_gml_array_target",
-            )
-            index = cache_assignment_part(
-                prelude_lines,
-                target_expr.index,
-                index,
-                generated_counter,
-                "_gml_array_index",
-            )
-            if operator == "??=":
-                current_value = f"GMRuntime.gml_array_get({container}, {index})"
-                return _nullish_assignment_lines(
-                    prelude_lines,
-                    current_value,
-                    value_prelude_lines,
-                    [f"GMRuntime.gml_array_set({container}, {index}, {value})"],
-                )
-            if operator in COMPOUND_RUNTIME_FUNCTIONS:
-                helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-                current_value = f"GMRuntime.gml_array_get({container}, {index})"
-                return [
-                    *prelude_lines,
-                    f"GMRuntime.gml_array_set({container}, {index}, "
-                    f"GMRuntime.{helper}({current_value}, {value}))"
-                ]
-        if isinstance(target_expr, _ArrayRefAccess):
-            container = emit_gml_expression(
-                target_expr.target,
-                local_names,
-                scope_context=scope_context,
-            ).text
-            index = emit_gml_expression(
-                target_expr.index,
-                local_names,
-                scope_context=scope_context,
-            ).text
-            if operator in ("=", ":="):
-                return [*prelude_lines, f"GMRuntime.gml_array_set({container}, {index}, {value})"]
-            container = cache_assignment_part(
-                prelude_lines,
-                target_expr.target,
-                container,
-                generated_counter,
-                "_gml_array_target",
-            )
-            index = cache_assignment_part(
-                prelude_lines,
-                target_expr.index,
-                index,
-                generated_counter,
-                "_gml_array_index",
-            )
-            if operator == "??=":
-                current_value = f"GMRuntime.gml_array_get({container}, {index})"
-                return _nullish_assignment_lines(
-                    prelude_lines,
-                    current_value,
-                    value_prelude_lines,
-                    [f"GMRuntime.gml_array_set({container}, {index}, {value})"],
-                )
-            if operator in COMPOUND_RUNTIME_FUNCTIONS:
-                helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-                current_value = f"GMRuntime.gml_array_get({container}, {index})"
-                return [
-                    *prelude_lines,
-                    f"GMRuntime.gml_array_set({container}, {index}, "
-                    f"GMRuntime.{helper}({current_value}, {value}))"
-                ]
-        ds_map_target = _ds_map_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context=scope_context,
-        )
-        if ds_map_target is not None:
-            container, key = ds_map_target
-            if operator in ("=", ":="):
-                return [*prelude_lines, f"GMRuntime.gml_ds_map_set({container}, {key}, {value})"]
-            if isinstance(target_expr, _DSMapAccess):
-                container = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.target,
-                    container,
-                    generated_counter,
-                    "_gml_map_target",
-                )
-                key = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.key,
-                    key,
-                    generated_counter,
-                    "_gml_map_key",
-                )
-            if operator == "??=":
-                current_value = f"GMRuntime.gml_ds_map_find_value({container}, {key})"
-                return _nullish_assignment_lines(
-                    prelude_lines,
-                    current_value,
-                    value_prelude_lines,
-                    [f"GMRuntime.gml_ds_map_set({container}, {key}, {value})"],
-                )
-            if operator in COMPOUND_RUNTIME_FUNCTIONS:
-                helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-                current_value = f"GMRuntime.gml_ds_map_find_value({container}, {key})"
-                return [
-                    *prelude_lines,
-                    f"GMRuntime.gml_ds_map_set({container}, {key}, "
-                    f"GMRuntime.{helper}({current_value}, {value}))"
-                ]
-            raise GMLTranspileError("Unsupported DS map accessor assignment operator")
-        ds_list_target = _ds_list_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context=scope_context,
-        )
-        if ds_list_target is not None:
-            container, index = ds_list_target
-            if operator in ("=", ":="):
-                return [*prelude_lines, f"GMRuntime.gml_ds_list_set({container}, {index}, {value})"]
-            if isinstance(target_expr, _DSListAccess):
-                container = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.target,
-                    container,
-                    generated_counter,
-                    "_gml_list_target",
-                )
-                index = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.index,
-                    index,
-                    generated_counter,
-                    "_gml_list_index",
-                )
-            if operator == "??=":
-                current_value = f"GMRuntime.gml_ds_list_find_value({container}, {index})"
-                return _nullish_assignment_lines(
-                    prelude_lines,
-                    current_value,
-                    value_prelude_lines,
-                    [f"GMRuntime.gml_ds_list_set({container}, {index}, {value})"],
-                )
-            if operator in COMPOUND_RUNTIME_FUNCTIONS:
-                helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-                current_value = f"GMRuntime.gml_ds_list_find_value({container}, {index})"
-                return [
-                    *prelude_lines,
-                    f"GMRuntime.gml_ds_list_set({container}, {index}, "
-                    f"GMRuntime.{helper}({current_value}, {value}))"
-                ]
-        ds_grid_target = _ds_grid_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context=scope_context,
-        )
-        if ds_grid_target is not None:
-            container, x_index, y_index = ds_grid_target
-            if operator in ("=", ":="):
-                return [*prelude_lines, f"GMRuntime.gml_ds_grid_set({container}, {x_index}, {y_index}, {value})"]
-            if isinstance(target_expr, _DSGridAccess):
-                container = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.target,
-                    container,
-                    generated_counter,
-                    "_gml_grid_target",
-                )
-                x_index = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.x_index,
-                    x_index,
-                    generated_counter,
-                    "_gml_grid_x",
-                )
-                y_index = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.y_index,
-                    y_index,
-                    generated_counter,
-                    "_gml_grid_y",
-                )
-            if operator == "??=":
-                current_value = f"GMRuntime.gml_ds_grid_get({container}, {x_index}, {y_index})"
-                return _nullish_assignment_lines(
-                    prelude_lines,
-                    current_value,
-                    value_prelude_lines,
-                    [f"GMRuntime.gml_ds_grid_set({container}, {x_index}, {y_index}, {value})"],
-                )
-            if operator in COMPOUND_RUNTIME_FUNCTIONS:
-                helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-                current_value = f"GMRuntime.gml_ds_grid_get({container}, {x_index}, {y_index})"
-                return [
-                    *prelude_lines,
-                    f"GMRuntime.gml_ds_grid_set({container}, {x_index}, {y_index}, "
-                    f"GMRuntime.{helper}({current_value}, {value}))"
-                ]
-            raise GMLTranspileError("Unsupported DS grid accessor assignment operator")
-            raise GMLTranspileError("Unsupported DS list accessor assignment operator")
-        selector_target = _selector_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context=scope_context,
-        )
-        if selector_target is not None:
-            container, key = selector_target
-            if operator in ("=", ":="):
-                return [*prelude_lines, f"GMRuntime.gml_selector_set({container}, {key}, {value})"]
-            if isinstance(target_expr, _Member):
-                container = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.target,
-                    container,
-                    generated_counter,
-                    "_gml_selector_target",
-                )
-            if operator == "??=":
-                if value_prelude_lines:
-                    current_value = next_generated_name_from_counter(
-                        generated_counter,
-                        "_gml_selector_value",
-                    )
-                    return _nullish_assignment_lines(
-                        [
-                            *prelude_lines,
-                            f"var {current_value} = GMRuntime.gml_selector_get({container}, {key})",
-                        ],
-                        current_value,
-                        value_prelude_lines,
-                        [f"GMRuntime.gml_selector_set({container}, {key}, {value})"],
-                    )
-                return [
-                    *prelude_lines,
-                    f"GMRuntime.gml_selector_set_if_nullish({container}, {key}, "
-                    f"func(): return {value})",
-                ]
-            if operator in COMPOUND_RUNTIME_FUNCTIONS:
-                helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-                current_value = next_generated_name_from_counter(
-                    generated_counter,
-                    "_gml_selector_value",
-                )
-                return [
-                    *prelude_lines,
-                    f"GMRuntime.gml_selector_update({container}, {key}, "
-                    f"func({current_value}): return GMRuntime.{helper}({current_value}, {value}))",
-                ]
-            raise GMLTranspileError("Unsupported selector member assignment operator")
-        struct_target = _struct_assignment_parts(
-            target_expr,
-            local_names,
-            scope_context=scope_context,
-        )
-        if struct_target is not None:
-            container, key = struct_target
-            if operator in ("=", ":="):
-                return [*prelude_lines, f"GMRuntime.gml_struct_set({container}, {key}, {value})"]
-            if isinstance(target_expr, _StructAccess):
-                container = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.target,
-                    container,
-                    generated_counter,
-                    "_gml_struct_target",
-                )
-                key = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.key,
-                    key,
-                    generated_counter,
-                    "_gml_struct_key",
-                )
-            elif isinstance(target_expr, _Member):
-                container = cache_assignment_part(
-                    prelude_lines,
-                    target_expr.target,
-                    container,
-                    generated_counter,
-                    "_gml_struct_target",
-                )
-            if operator == "??=":
-                current_value = f"GMRuntime.gml_struct_get({container}, {key})"
-                return _nullish_assignment_lines(
-                    prelude_lines,
-                    current_value,
-                    value_prelude_lines,
-                    [f"GMRuntime.gml_struct_set({container}, {key}, {value})"],
-                )
-            if operator in COMPOUND_RUNTIME_FUNCTIONS:
-                helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-                current_value = f"GMRuntime.gml_struct_get({container}, {key})"
-                return [
-                    *prelude_lines,
-                    f"GMRuntime.gml_struct_set({container}, {key}, "
-                    f"GMRuntime.{helper}({current_value}, {value}))"
-                ]
-            raise GMLTranspileError("Unsupported struct member assignment operator")
-        if operator == "??=":
-            return _nullish_assignment_lines(
-                prelude_lines,
-                target,
-                value_prelude_lines,
-                [f"{target} = {value}"],
-            )
-        if operator in COMPOUND_RUNTIME_FUNCTIONS:
-            return [*prelude_lines, f"{target} = GMRuntime.{COMPOUND_RUNTIME_FUNCTIONS[operator]}({target}, {value})"]
-        if operator == ":=":
-            return [*prelude_lines, f"{target} = {value}"]
-        return [*prelude_lines, f"{target} {operator} {value}"]
+            lines, _ = self.assignment_value(f"{target} {operator} {value}", result_required=False)
+            return [*prelude, *lines]
+        increment = _parse_increment_expression(value)
+        if operator in ("=", ":=") and increment is not None:
+            return [*prelude, *self.assign_increment(target, *increment)]
 
-    prelude_lines, expression_source = _lower_mutation_expressions(
-        statement,
-        local_names,
-        instance_variables,
-        enum_values,
-        enum_names,
-        scope_context=scope_context,
-        macro_values=macro_values,
-        generated_counter=generated_counter,
-    )
-    return [
-        *prelude_lines,
-        transpile_gml_expression(
-            expression_source,
-            local_names,
-            enum_values,
-            enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
+        expr = self.parse_target(target, mode="statement")
+        rhs_lines, value = self.value(value)
+        if operator != "??=":
+            prelude.extend(rhs_lines)
+        destination = _assignment_target(
+            target, expr, self.local_names, self.instance_variables, self.scope, self.counter,
+            prelude, mode="statement", cache=operator not in ("=", ":="),
         )
-    ]
+        return _assignment_lines(destination, operator, value, prelude, rhs_lines, self.counter)
+
+    def assign_increment(
+        self, target: str, source: str, delta: _IncrementDelta, mode: _IncrementMode,
+    ) -> list[str]:
+        expr = parse_gml_expression(
+            source, self.enum_values, self.enum_names, macro_values=self.macros, scope_context=self.scope,
+        )
+        if not _is_increment_target_expression(expr):
+            raise GMLTranspileError("Increment expression target must be assignable")
+        value = emit_gml_expression(expr, self.local_names, scope_context=self.scope).text
+        lines: list[str] = []
+        if mode == "postfix":
+            previous = next_generated_name_from_counter(self.counter, "_gml_increment_value")
+            lines.append(f"var {previous} = {value}")
+            self.local_names.add(previous)
+            value = previous
+        lines.extend(self.increment(source, delta))
+        destination = _assignment_target(
+            target, self.parse_target(target, mode="statement"), self.local_names, self.instance_variables,
+            self.scope, self.counter, lines, mode="emitted", cache=False,
+        )
+        return [*lines, *destination.write(value)]
+
+    def assignment_value(self, source: str, *, result_required: bool = True) -> tuple[list[str], str]:
+        assignment = split_assignment(source)
+        if assignment is None:
+            return self.value(source)
+
+        target, operator, value = assignment
+        expr = self.parse_target(target, mode="expression")
+        prelude: list[str] = []
+        destination = _assignment_target(
+            target, expr, self.local_names, self.instance_variables, self.scope, self.counter, prelude,
+        )
+
+        # Reserve the result before lowering a lazy RHS, afterwards for all other operators.
+        def result_variable() -> str:
+            name = next_generated_name_from_counter(self.counter, "_gml_assignment_value")
+            self.local_names.add(name)
+            return name
+
+        result = result_variable() if operator == "??=" else None
+        rhs_lines, rhs_value = self.assignment_value(value)
+        if result is not None:
+            return [
+                *prelude,
+                f"var {result} = {destination.read}",
+                f"if GMRuntime.gml_is_nullish({result}):",
+                *indent_lines([*rhs_lines, f"{result} = {rhs_value}", *destination.write(result)]),
+            ], result
+
+        if operator in ("=", ":="):
+            if not result_required:
+                return [*prelude, *rhs_lines, *destination.write(rhs_value)], rhs_value
+        elif operator in COMPOUND_RUNTIME_FUNCTIONS:
+            helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
+            rhs_value = f"GMRuntime.{helper}({destination.read}, {rhs_value})"
+        else:
+            raise GMLTranspileError("Unsupported assignment expression operator")
+        result = result_variable()
+        return [
+            *prelude, *rhs_lines,
+            f"var {result} = {rhs_value}",
+            *destination.write(result),
+        ], result
 
 
 def _reject_finally_control_flow(finally_depth: int) -> None:
@@ -1270,49 +391,35 @@ def _delete_target_lines(
     target_expr: _Expression,
     local_names: Iterable[str],
     scope_context: _ScopeContext,
-) -> list[str] | None:
+) -> list[str]:
+    def emit(expr: _Expression) -> str:
+        return emit_gml_expression(expr, local_names, scope_context=scope_context).text
+
+    if isinstance(target_expr, _Name):
+        struct = _static_scope_assignment_parts(target_expr, scope_context)
+        if struct is None:
+            struct = _global_scope_assignment_parts(target_expr, local_names, scope_context)
+        if struct is not None:
+            owner, name = struct
+            return [f"GMRuntime.gml_struct_set({owner}, {name}, GMRuntime.gml_undefined())"]
+        instance = _instance_assignment_parts(target_expr, local_names, scope_context)
+        if instance is not None:
+            owner, name = instance
+            return [f"GMRuntime.gml_variable_instance_set({owner}, {name}, GMRuntime.gml_undefined())"]
+        return [f"{emit(target_expr)} = GMRuntime.gml_undefined()"]
     if isinstance(target_expr, _Member):
-        target = emit_gml_expression(
-            target_expr.target,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        return [f"GMRuntime.gml_struct_remove({target}, {json.dumps(target_expr.member)})"]
+        return [f"GMRuntime.gml_struct_remove({emit(target_expr.target)}, {json.dumps(target_expr.member)})"]
     if isinstance(target_expr, _StructAccess):
-        target = emit_gml_expression(
-            target_expr.target,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        key = emit_gml_expression(target_expr.key, local_names, scope_context=scope_context).text
-        return [f"GMRuntime.gml_struct_remove({target}, {key})"]
+        return [f"GMRuntime.gml_struct_remove({emit(target_expr.target)}, {emit(target_expr.key)})"]
     if isinstance(target_expr, _Index | _ArrayRefAccess):
-        target = emit_gml_expression(
-            target_expr.target,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        index = emit_gml_expression(target_expr.index, local_names, scope_context=scope_context).text
-        return [f"GMRuntime.gml_array_delete({target}, {index}, 1)"]
+        return [f"GMRuntime.gml_array_delete({emit(target_expr.target)}, {emit(target_expr.index)}, 1)"]
     if isinstance(target_expr, _DSMapAccess):
-        target = emit_gml_expression(
-            target_expr.target,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        key = emit_gml_expression(target_expr.key, local_names, scope_context=scope_context).text
-        return [f"GMRuntime.gml_ds_map_delete({target}, {key})"]
+        return [f"GMRuntime.gml_ds_map_delete({emit(target_expr.target)}, {emit(target_expr.key)})"]
     if isinstance(target_expr, _DSListAccess):
-        target = emit_gml_expression(
-            target_expr.target,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        index = emit_gml_expression(target_expr.index, local_names, scope_context=scope_context).text
-        return [f"GMRuntime.gml_ds_list_delete({target}, {index})"]
+        return [f"GMRuntime.gml_ds_list_delete({emit(target_expr.target)}, {emit(target_expr.index)})"]
     if isinstance(target_expr, _DSGridAccess):
         raise GMLTranspileError("delete does not support DS grid accessors")
-    return None
+    raise GMLTranspileError("delete can only be used with variables")
 
 
 def _captured_control_flow_lines(
@@ -1425,153 +532,7 @@ def _transpile_event_inherited_statement(
     return [inherited_event_call]
 
 
-def _struct_assignment_parts(
-    target_expr: _Expression,
-    local_names: Iterable[str],
-    scope_context: _ScopeContext | None = None,
-) -> tuple[str, str] | None:
-    scope_context = normalize_scope_context(scope_context)
-    if isinstance(target_expr, _StructAccess):
-        container = emit_gml_expression(
-            target_expr.target,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        key = emit_gml_expression(
-            target_expr.key,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        return container, key
-    if isinstance(target_expr, _Member) and not uses_direct_member_access(
-        target_expr,
-        scope_context=scope_context,
-    ):
-        container = emit_gml_expression(
-            target_expr.target,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        return container, json.dumps(target_expr.member)
-    return None
-
-
-def _ds_map_assignment_parts(
-    target_expr: _Expression,
-    local_names: Iterable[str],
-    scope_context: _ScopeContext | None = None,
-) -> tuple[str, str] | None:
-    scope_context = normalize_scope_context(scope_context)
-    if isinstance(target_expr, _DSMapAccess):
-        container = emit_gml_expression(
-            target_expr.target,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        key = emit_gml_expression(
-            target_expr.key,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        return container, key
-    return None
-
-
-def _ds_list_assignment_parts(
-    target_expr: _Expression,
-    local_names: Iterable[str],
-    scope_context: _ScopeContext | None = None,
-) -> tuple[str, str] | None:
-    scope_context = normalize_scope_context(scope_context)
-    if isinstance(target_expr, _DSListAccess):
-        container = emit_gml_expression(
-            target_expr.target,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        index = emit_gml_expression(
-            target_expr.index,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        return container, index
-    return None
-
-
-def _array_ref_assignment_parts(
-    target_expr: _Expression,
-    local_names: Iterable[str],
-    scope_context: _ScopeContext | None = None,
-) -> tuple[str, str] | None:
-    scope_context = normalize_scope_context(scope_context)
-    if isinstance(target_expr, _ArrayRefAccess):
-        container = emit_gml_expression(
-            target_expr.target,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        index = emit_gml_expression(
-            target_expr.index,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        return container, index
-    return None
-
-
-def _ds_grid_assignment_parts(
-    target_expr: _Expression,
-    local_names: Iterable[str],
-    scope_context: _ScopeContext | None = None,
-) -> tuple[str, str, str] | None:
-    scope_context = normalize_scope_context(scope_context)
-    if isinstance(target_expr, _DSGridAccess):
-        container = emit_gml_expression(
-            target_expr.target,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        x_index = emit_gml_expression(
-            target_expr.x_index,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        y_index = emit_gml_expression(
-            target_expr.y_index,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        return container, x_index, y_index
-    return None
-
-
-def _scoped_instance_assignment_parts(
-    target_expr: _Expression,
-    local_names: Iterable[str],
-    scope_context: _ScopeContext | None = None,
-) -> tuple[str, str] | None:
-    scope_context = normalize_scope_context(scope_context)
-    if scope_context.instance_target is None or not isinstance(target_expr, _Name):
-        return None
-
-    name = target_expr.value
-    if (
-        name in local_names
-        or name in scope_context.direct_instance_names
-        or name in GML_LITERAL_IDENTIFIERS
-        or name in BUILTIN_ARRAY_VARIABLES
-        or name in BUILTIN_GLOBAL_VARIABLES
-        or (
-            name in BUILTIN_INSTANCE_VARIABLES
-            and uses_direct_builtin_instance_members(scope_context)
-        )
-        or not is_plain_identifier(name)
-    ):
-        return None
-    return scope_context.instance_target, json.dumps(name)
-
-
-def _dynamic_instance_assignment_parts(
+def _instance_assignment_parts(
     target_expr: _Expression,
     local_names: Iterable[str],
     scope_context: _ScopeContext | None = None,
@@ -1584,7 +545,6 @@ def _dynamic_instance_assignment_parts(
     if (
         name in local_names
         or name in scope_context.direct_instance_names
-        or name not in scope_context.dynamic_instance_names
         or name in GML_LITERAL_IDENTIFIERS
         or name in BUILTIN_ARRAY_VARIABLES
         or name in BUILTIN_GLOBAL_VARIABLES
@@ -1595,7 +555,11 @@ def _dynamic_instance_assignment_parts(
         or not is_plain_identifier(name)
     ):
         return None
-    return scope_context.self_expression, json.dumps(name)
+    if name in scope_context.dynamic_instance_names:
+        return scope_context.self_expression, json.dumps(name)
+    if scope_context.instance_target is not None:
+        return scope_context.instance_target, json.dumps(name)
+    return None
 
 
 def _motion_assignment_parts(
@@ -1622,30 +586,6 @@ def _motion_current_value(
     if scope_context.instance_target is not None:
         return f"GMRuntime.gml_variable_instance_get({instance_target}, {json.dumps(member_name)})"
     return sanitize_gdscript_identifier(member_name)
-
-
-def _motion_assignment_lines(
-    instance_target: str,
-    member_name: str,
-    operator: str,
-    value: str,
-    scope_context: _ScopeContext | None = None,
-) -> list[str]:
-    if operator in ("=", ":="):
-        return [f"GMRuntime.gml_motion_set_{member_name}({instance_target}, {value})"]
-    current_value = _motion_current_value(instance_target, member_name, scope_context)
-    if operator == "??=":
-        return [
-            f"if GMRuntime.gml_is_nullish({current_value}):",
-            f"\tGMRuntime.gml_motion_set_{member_name}({instance_target}, {value})",
-        ]
-    if operator in COMPOUND_RUNTIME_FUNCTIONS:
-        helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-        return [
-            f"GMRuntime.gml_motion_set_{member_name}("
-            f"{instance_target}, GMRuntime.{helper}({current_value}, {value}))"
-        ]
-    raise GMLTranspileError("Unsupported motion assignment operator")
 
 
 def _static_scope_assignment_parts(
@@ -1719,139 +659,18 @@ def _record_instance_assignment(
     instance_variables.add(name)
 
 
-def _transpile_var_statement(
-    statement: str,
-    local_names: MutableSet[str] | None = None,
-    declared_local_names: MutableSet[str] | None = None,
-    instance_variables: MutableSet[str] | None = None,
-    enum_values: MutableMapping[str, dict[str, int]] | None = None,
-    enum_names: Iterable[str] | None = None,
-    scope_context: _ScopeContext | None = None,
-    macro_values: Mapping[str, str] | None = None,
-    generated_counter: list[int] | None = None,
-) -> list[str]:
-    lines: list[str] = []
-    if local_names is None:
-        local_names = set()
-    if declared_local_names is None:
-        declared_local_names = set()
-    scope_context = normalize_scope_context(scope_context)
-    enum_name_set = frozenset(enum_names or [])
-    macro_values = macro_values or {}
-    generated_counter = generated_counter if generated_counter is not None else [0]
-    for declaration in split_top_level(statement, ","):
-        declaration = declaration.strip()
-        if not declaration:
-            continue
-        assignment = split_assignment(declaration)
-        if assignment is None:
-            name = declaration.strip()
-            validate_gml_identifier(name)
-            reject_asset_identifier_name(name, scope_context)
-            reject_constant_declaration_name(name, macro_values.keys())
-            if name in enum_name_set:
-                raise GMLTranspileError("Cannot redeclare enum")
-            declaration_prefix = "" if name in declared_local_names else "var "
-            lines.append(f"{declaration_prefix}{sanitize_gdscript_identifier(name)} = GMRuntime.gml_undefined()")
-            local_names.add(name)
-            declared_local_names.add(name)
-            continue
-        name, operator, value = assignment
-        if operator not in ("=", ":="):
-            raise GMLTranspileError("Variable declarations only support simple assignments")
-        name = name.strip()
-        validate_gml_identifier(name)
-        reject_asset_identifier_name(name, scope_context)
-        reject_constant_declaration_name(name, macro_values.keys())
-        if name in enum_name_set:
-            raise GMLTranspileError("Cannot redeclare enum")
-        nested_assignment = split_assignment(value)
-        if nested_assignment is not None:
-            prelude_lines, initial_value = _transpile_assignment_expression_to_temp(
-                value,
-                local_names,
-                instance_variables,
-                enum_values=enum_values,
-                enum_names=enum_names,
-                scope_context=scope_context,
-                macro_values=macro_values,
-                generated_counter=generated_counter,
-            )
-            lines.extend(prelude_lines)
-        else:
-            prelude_lines, value_source = _lower_mutation_expressions(
-                value,
-                local_names,
-                instance_variables,
-                enum_values,
-                enum_names,
-                scope_context=scope_context,
-                macro_values=macro_values,
-                generated_counter=generated_counter,
-            )
-            initial_value = transpile_gml_expression(
-                value_source,
-                local_names,
-                enum_values,
-                enum_names,
-                scope_context=scope_context,
-                macro_values=macro_values,
-            )
-            lines.extend(prelude_lines)
-        declaration_prefix = "" if name in declared_local_names else "var "
-        lines.append(f"{declaration_prefix}{sanitize_gdscript_identifier(name)} = {initial_value}")
-        local_names.add(name)
-        declared_local_names.add(name)
-    return lines
-
-def _parse_increment_statement(statement: str) -> tuple[str, _IncrementDelta] | None:
-    stripped = statement.strip()
-    if stripped.endswith("++"):
-        target = stripped[:-2].strip()
-        if split_assignment(target) is not None:
-            return None
-        return target, 1
-    if stripped.endswith("--"):
-        target = stripped[:-2].strip()
-        if split_assignment(target) is not None:
-            return None
-        return target, -1
-    if stripped.startswith("++"):
-        target = stripped[2:].strip()
-        if split_assignment(target) is not None:
-            return None
-        return target, 1
-    if stripped.startswith("--"):
-        target = stripped[2:].strip()
-        if split_assignment(target) is not None:
-            return None
-        return target, -1
-    return None
-
-
 def _parse_increment_expression(statement: str) -> tuple[str, _IncrementDelta, _IncrementMode] | None:
     stripped = statement.strip()
-    if stripped.endswith("++"):
-        target = stripped[:-2].strip()
-        if split_assignment(target) is not None:
-            return None
-        return target, 1, "postfix"
-    if stripped.endswith("--"):
-        target = stripped[:-2].strip()
-        if split_assignment(target) is not None:
-            return None
-        return target, -1, "postfix"
-    if stripped.startswith("++"):
-        target = stripped[2:].strip()
-        if split_assignment(target) is not None:
-            return None
-        return target, 1, "prefix"
-    if stripped.startswith("--"):
-        target = stripped[2:].strip()
-        if split_assignment(target) is not None:
-            return None
-        return target, -1, "prefix"
-    return None
+    mode: _IncrementMode
+    if stripped.endswith(("++", "--")):
+        target, operator, mode = stripped[:-2].strip(), stripped[-2:], "postfix"
+    elif stripped.startswith(("++", "--")):
+        target, operator, mode = stripped[2:].strip(), stripped[:2], "prefix"
+    else:
+        return None
+    if split_assignment(target) is not None:
+        return None
+    return target, 1 if operator == "++" else -1, mode
 
 
 def _is_increment_target_expression(expr: _Expression) -> bool:
@@ -1868,80 +687,20 @@ def _is_increment_target_expression(expr: _Expression) -> bool:
     )
 
 
-def _lower_mutation_expressions(
-    source: str,
-    local_names: MutableSet[str],
-    instance_variables: MutableSet[str] | None,
-    enum_values: MutableMapping[str, dict[str, int]] | None = None,
-    enum_names: Iterable[str] | None = None,
-    scope_context: _ScopeContext | None = None,
-    macro_values: Mapping[str, str] | None = None,
-    generated_counter: list[int] | None = None,
-) -> tuple[list[str], str]:
-    scope_context = normalize_scope_context(scope_context)
-    macro_values = macro_values or {}
-    generated_counter = generated_counter if generated_counter is not None else [0]
-    prelude_lines: list[str] = []
-    rewritten_source = source
-
-    while True:
-        mutation = _find_next_mutation_expression(rewritten_source)
-        if mutation is None:
-            return prelude_lines, rewritten_source
-
-        replace_start, replace_end, target_source, delta, mode = mutation
-        mutation_lines, replacement = _transpile_increment_expression_to_value(
-            target_source,
-            delta,
-            mode,
-            local_names,
-            instance_variables,
-            enum_values=enum_values,
-            enum_names=enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
-            generated_counter=generated_counter,
-        )
-        prelude_lines.extend(mutation_lines)
-        rewritten_source = (
-            f"{rewritten_source[:replace_start]}{replacement}{rewritten_source[replace_end:]}"
-        )
-
-
-def _lower_simple_array_index_postincrement_target(
-    target: str,
-    local_names: MutableSet[str],
-    instance_variables: MutableSet[str] | None,
-    enum_values: MutableMapping[str, dict[str, int]] | None = None,
-    enum_names: Iterable[str] | None = None,
-    scope_context: _ScopeContext | None = None,
-    macro_values: Mapping[str, str] | None = None,
-    generated_counter: list[int] | None = None,
-) -> tuple[list[str], str]:
+def _has_postincrement_index(target: str) -> bool:
     tokens = [token for token in tokenize_gml_expression(target) if token.kind != "EOF"]
     if len(tokens) == 5:
         base, opener, index, increment, closer = tokens
     elif len(tokens) == 6 and tokens[2].value == "@":
         base, opener, _array_reference, index, increment, closer = tokens
     else:
-        return [], target
-    if not (
+        return False
+    return (
         base.kind == "IDENT"
         and opener.value == "["
         and index.kind == "IDENT"
         and increment.value == "++"
         and closer.value == "]"
-    ):
-        return [], target
-    return _lower_mutation_expressions(
-        target,
-        local_names,
-        instance_variables,
-        enum_values,
-        enum_names,
-        scope_context=scope_context,
-        macro_values=macro_values,
-        generated_counter=generated_counter,
     )
 
 
@@ -2079,61 +838,6 @@ def _token_end(token: _Token) -> int:
     return token.index + len(token.value)
 
 
-def _transpile_increment_expression_to_value(
-    target_source: str,
-    delta: _IncrementDelta,
-    mode: _IncrementMode,
-    local_names: MutableSet[str],
-    instance_variables: MutableSet[str] | None,
-    enum_values: MutableMapping[str, dict[str, int]] | None = None,
-    enum_names: Iterable[str] | None = None,
-    scope_context: _ScopeContext | None = None,
-    macro_values: Mapping[str, str] | None = None,
-    generated_counter: list[int] | None = None,
-) -> tuple[list[str], str]:
-    scope_context = normalize_scope_context(scope_context)
-    macro_values = macro_values or {}
-    generated_counter = generated_counter if generated_counter is not None else [0]
-    target_expr = _parse_assignment_target(
-        target_source,
-        local_names,
-        enum_values=enum_values,
-        enum_names=enum_names,
-        scope_context=scope_context,
-        macro_values=macro_values,
-    )
-    if not _is_increment_target_expression(target_expr):
-        raise GMLTranspileError("Increment expression target must be assignable")
-
-    prelude_lines: list[str] = []
-    current_value, write_value = _assignment_target_reader_writer(
-        target_source,
-        target_expr,
-        local_names,
-        instance_variables,
-        scope_context=scope_context,
-        generated_counter=generated_counter,
-        prelude_lines=prelude_lines,
-    )
-    helper = "gml_add" if delta > 0 else "gml_sub"
-    result_name = _next_expression_generated_name(
-        generated_counter,
-        "_gm2gd_mutation_value",
-        local_names,
-    )
-    if mode == "postfix":
-        return [
-            *prelude_lines,
-            f"var {result_name} = {current_value}",
-            *write_value(f"GMRuntime.{helper}({result_name}, 1)"),
-        ], result_name
-    return [
-        *prelude_lines,
-        f"var {result_name} = GMRuntime.{helper}({current_value}, 1)",
-        *write_value(result_name),
-    ], result_name
-
-
 def _next_expression_generated_name(
     generated_counter: list[int],
     prefix: str,
@@ -2146,33 +850,96 @@ def _next_expression_generated_name(
             return candidate
 
 
-def _parse_assignment_target(
-    target: str,
-    local_names: Iterable[str],
-    enum_values: MutableMapping[str, dict[str, int]] | None = None,
-    enum_names: Iterable[str] | None = None,
-    scope_context: _ScopeContext | None = None,
-    macro_values: Mapping[str, str] | None = None,
-) -> _Expression:
-    scope_context = normalize_scope_context(scope_context)
-    macro_values = macro_values or {}
-    reject_constant_assignment_target_name(target, macro_values.keys())
-    target_expr = parse_gml_expression(
-        target,
-        enum_values,
-        enum_names,
-        macro_values=macro_values,
-        scope_context=scope_context,
+@dataclass(frozen=True)
+class _AssignmentTarget:
+    read: str
+    write: Callable[[str], list[str]]
+    # Statement updates on a selector must run for each matching instance.
+    selector_args: str | None = None
+
+
+def _runtime_target(reader: str, writer: str, args: str) -> _AssignmentTarget:
+    return _AssignmentTarget(
+        f"GMRuntime.{reader}({args})",
+        lambda value: [f"GMRuntime.{writer}({args}, {value})"],
     )
-    target_expr = unwrap_grouped_expression(target_expr)
-    reject_enum_assignment_target(target_expr, enum_names)
-    reject_readonly_builtin_assignment_target(target_expr, local_names)
-    if isinstance(target_expr, _Name):
-        reject_asset_identifier_name(target_expr.value, scope_context)
-    return target_expr
 
 
-def _assignment_target_reader_writer(
+def _named_assignment_target(
+    expr: _Expression, local_names: Iterable[str], scope: _ScopeContext,
+) -> _AssignmentTarget | None:
+    if static := _static_scope_assignment_parts(expr, scope):
+        return _runtime_target("gml_struct_get", "gml_struct_set", ", ".join(static))
+    if global_target := _global_scope_assignment_parts(expr, local_names, scope):
+        global_scope, name = global_target
+        return _AssignmentTarget(
+            _global_scope_read(global_scope, name),
+            lambda value: [_global_scope_write(global_scope, name, value)],
+        )
+    if motion := _motion_assignment_parts(expr, local_names, scope):
+        instance, member = motion
+        return _AssignmentTarget(
+            _motion_current_value(instance, member, scope),
+            lambda value: [f"GMRuntime.gml_motion_set_{member}({instance}, {value})"],
+        )
+    instance_target = _instance_assignment_parts(expr, local_names, scope)
+    if instance_target is not None:
+        return _runtime_target("gml_variable_instance_get", "gml_variable_instance_set", ", ".join(instance_target))
+    return None
+
+
+def _collection_target(
+    expr: _Expression,
+    local_names: MutableSet[str],
+    scope: _ScopeContext,
+    generated_counter: list[int],
+    prelude: list[str],
+    *,
+    cache: bool,
+) -> _AssignmentTarget | None:
+    """Cache only the operands shared by a read and a write, in source order."""
+    def part(node: _Expression, prefix: str, *, selector: bool = False) -> str:
+        if selector:
+            text = emit_instance_keyword_argument(node, local_names, scope_context=scope)
+        else:
+            text = emit_gml_expression(node, local_names, scope_context=scope).text
+        if not cache:
+            return text
+        return cache_assignment_part(prelude, node, text, generated_counter, prefix)
+
+    if isinstance(expr, _Index | _ArrayRefAccess):
+        array = part(expr.target, "_gml_array_target")
+        index = part(expr.index, "_gml_array_index")
+        return _runtime_target("gml_array_get", "gml_array_set", f"{array}, {index}")
+    if isinstance(expr, _DSMapAccess):
+        container = part(expr.target, "_gml_map_target")
+        key = part(expr.key, "_gml_map_key")
+        return _runtime_target("gml_ds_map_find_value", "gml_ds_map_set", f"{container}, {key}")
+    if isinstance(expr, _DSListAccess):
+        container = part(expr.target, "_gml_list_target")
+        index = part(expr.index, "_gml_list_index")
+        return _runtime_target("gml_ds_list_find_value", "gml_ds_list_set", f"{container}, {index}")
+    if isinstance(expr, _DSGridAccess):
+        container = part(expr.target, "_gml_grid_target")
+        x = part(expr.x_index, "_gml_grid_x")
+        y = part(expr.y_index, "_gml_grid_y")
+        return _runtime_target("gml_ds_grid_get", "gml_ds_grid_set", f"{container}, {x}, {y}")
+    if isinstance(expr, _StructAccess):
+        container = part(expr.target, "_gml_struct_target")
+        key = part(expr.key, "_gml_struct_key")
+        return _runtime_target("gml_struct_get", "gml_struct_set", f"{container}, {key}")
+    if isinstance(expr, _Member) and not uses_direct_member_access(expr, scope_context=scope):
+        container = part(expr.target, "_gml_selector_target", selector=True)
+        args = f"{container}, {json.dumps(expr.member)}"
+        return _AssignmentTarget(
+            f"GMRuntime.gml_selector_get({args})",
+            lambda value: [f"GMRuntime.gml_selector_set({args}, {value})"],
+            selector_args=args,
+        )
+    return None
+
+
+def _assignment_target(
     target_source: str,
     target_expr: _Expression,
     local_names: MutableSet[str],
@@ -2180,628 +947,98 @@ def _assignment_target_reader_writer(
     scope_context: _ScopeContext,
     generated_counter: list[int],
     prelude_lines: list[str],
-) -> tuple[str, Callable[[str], list[str]]]:
-    static_target = _static_scope_assignment_parts(target_expr, scope_context)
-    if static_target is not None:
-        static_scope, member_name = static_target
-        return (
-            f"GMRuntime.gml_struct_get({static_scope}, {member_name})",
-            lambda value: [f"GMRuntime.gml_struct_set({static_scope}, {member_name}, {value})"],
-        )
-
-    global_target = _global_scope_assignment_parts(target_expr, local_names, scope_context)
-    if global_target is not None:
-        global_scope, member_name = global_target
-        return (
-            _global_scope_read(global_scope, member_name),
-            lambda value: [_global_scope_write(global_scope, member_name, value)],
-        )
-
-    motion_target = _motion_assignment_parts(target_expr, local_names, scope_context)
-    if motion_target is not None:
-        instance_target, member_name = motion_target
-        current_value = _motion_current_value(instance_target, member_name, scope_context)
-        return (
-            current_value,
-            lambda value: [f"GMRuntime.gml_motion_set_{member_name}({instance_target}, {value})"],
-        )
-
-    dynamic_target = _dynamic_instance_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context,
-    )
-    if dynamic_target is not None:
-        instance_target, member_name = dynamic_target
-        return (
-            f"GMRuntime.gml_variable_instance_get({instance_target}, {member_name})",
-            lambda value: [
-                "GMRuntime.gml_variable_instance_set("
-                f"{instance_target}, {member_name}, {value})"
-            ],
-        )
-
-    scoped_target = _scoped_instance_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context,
-    )
-    if scoped_target is not None:
-        instance_target, member_name = scoped_target
-        return (
-            f"GMRuntime.gml_variable_instance_get({instance_target}, {member_name})",
-            lambda value: [
-                "GMRuntime.gml_variable_instance_set("
-                f"{instance_target}, {member_name}, {value})"
-            ],
-        )
-
+    *,
+    mode: Literal["expression", "statement", "increment", "emitted"] = "expression",
+    cache: bool = True,
+) -> _AssignmentTarget:
+    named = _named_assignment_target(target_expr, local_names, scope_context)
+    if named is not None:
+        return named
     if _is_alarm_array_access(target_expr, local_names):
         index = _alarm_array_index(target_expr, local_names, scope_context)
-        index = cache_assignment_part(
-            prelude_lines,
-            target_expr.index,
-            index,
-            generated_counter,
-            "_gml_alarm_index",
-        )
-        return (
+        if cache:
+            index = cache_assignment_part(
+                prelude_lines, target_expr.index, index, generated_counter, "_gml_alarm_index",
+            )
+        return _AssignmentTarget(
             _alarm_array_get(scope_context, index),
             lambda value: [_alarm_array_set(scope_context, index, value)],
         )
 
-    _record_instance_assignment(target_source, local_names, instance_variables)
-    if isinstance(target_expr, _Index | _ArrayRefAccess):
-        container = emit_gml_expression(
-            target_expr.target,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        index = emit_gml_expression(
-            target_expr.index,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        container = cache_assignment_part(
-            prelude_lines,
-            target_expr.target,
-            container,
-            generated_counter,
-            "_gml_array_target",
-        )
-        index = cache_assignment_part(
-            prelude_lines,
-            target_expr.index,
-            index,
-            generated_counter,
-            "_gml_array_index",
-        )
-        return (
-            f"GMRuntime.gml_array_get({container}, {index})",
-            lambda value: [f"GMRuntime.gml_array_set({container}, {index}, {value})"],
-        )
+    if mode != "increment":
+        _record_instance_assignment(target_source, local_names, instance_variables)
+    if mode in ("statement", "emitted") and isinstance(target_expr, _Index | _ArrayRefAccess):
+        if isinstance(target_expr.target, _Member | _StructAccess):
+            return _member_backed_array_target(
+                target_expr, local_names, instance_variables, scope_context, generated_counter, prelude_lines,
+            )
 
-    ds_map_target = _ds_map_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context=scope_context,
+    # Ordinary statements validate the entire LHS before lowering its operands.
+    emitted = None
+    if mode == "statement":
+        emitted = emit_gml_expression(target_expr, local_names, scope_context=scope_context).text
+    collection = _collection_target(
+        target_expr, local_names, scope_context, generated_counter, prelude_lines, cache=cache,
     )
-    if ds_map_target is not None:
-        container, key = ds_map_target
-        if isinstance(target_expr, _DSMapAccess):
-            container = cache_assignment_part(
-                prelude_lines,
-                target_expr.target,
-                container,
-                generated_counter,
-                "_gml_map_target",
-            )
-            key = cache_assignment_part(
-                prelude_lines,
-                target_expr.key,
-                key,
-                generated_counter,
-                "_gml_map_key",
-            )
-        return (
-            f"GMRuntime.gml_ds_map_find_value({container}, {key})",
-            lambda value: [f"GMRuntime.gml_ds_map_set({container}, {key}, {value})"],
-        )
-
-    ds_list_target = _ds_list_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context=scope_context,
-    )
-    if ds_list_target is not None:
-        container, index = ds_list_target
-        if isinstance(target_expr, _DSListAccess):
-            container = cache_assignment_part(
-                prelude_lines,
-                target_expr.target,
-                container,
-                generated_counter,
-                "_gml_list_target",
-            )
-            index = cache_assignment_part(
-                prelude_lines,
-                target_expr.index,
-                index,
-                generated_counter,
-                "_gml_list_index",
-            )
-        return (
-            f"GMRuntime.gml_ds_list_find_value({container}, {index})",
-            lambda value: [f"GMRuntime.gml_ds_list_set({container}, {index}, {value})"],
-        )
-
-    ds_grid_target = _ds_grid_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context=scope_context,
-    )
-    if ds_grid_target is not None:
-        container, x_index, y_index = ds_grid_target
-        if isinstance(target_expr, _DSGridAccess):
-            container = cache_assignment_part(
-                prelude_lines,
-                target_expr.target,
-                container,
-                generated_counter,
-                "_gml_grid_target",
-            )
-            x_index = cache_assignment_part(
-                prelude_lines,
-                target_expr.x_index,
-                x_index,
-                generated_counter,
-                "_gml_grid_x",
-            )
-            y_index = cache_assignment_part(
-                prelude_lines,
-                target_expr.y_index,
-                y_index,
-                generated_counter,
-                "_gml_grid_y",
-            )
-        return (
-            f"GMRuntime.gml_ds_grid_get({container}, {x_index}, {y_index})",
-            lambda value: [
-                f"GMRuntime.gml_ds_grid_set({container}, {x_index}, {y_index}, {value})"
-            ],
-        )
-
-    selector_target = _selector_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context=scope_context,
-    )
-    if selector_target is not None:
-        container, key = selector_target
-        if isinstance(target_expr, _Member):
-            container = cache_assignment_part(
-                prelude_lines,
-                target_expr.target,
-                container,
-                generated_counter,
-                "_gml_selector_target",
-            )
-        return (
-            f"GMRuntime.gml_selector_get({container}, {key})",
-            lambda value: [f"GMRuntime.gml_selector_set({container}, {key}, {value})"],
-        )
-
-    struct_target = _struct_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context=scope_context,
-    )
-    if struct_target is not None:
-        container, key = struct_target
-        if isinstance(target_expr, _StructAccess):
-            container = cache_assignment_part(
-                prelude_lines,
-                target_expr.target,
-                container,
-                generated_counter,
-                "_gml_struct_target",
-            )
-            key = cache_assignment_part(
-                prelude_lines,
-                target_expr.key,
-                key,
-                generated_counter,
-                "_gml_struct_key",
-            )
-        elif isinstance(target_expr, _Member):
-            container = cache_assignment_part(
-                prelude_lines,
-                target_expr.target,
-                container,
-                generated_counter,
-                "_gml_struct_target",
-            )
-        return (
-            f"GMRuntime.gml_struct_get({container}, {key})",
-            lambda value: [f"GMRuntime.gml_struct_set({container}, {key}, {value})"],
-        )
-
-    if isinstance(target_expr, _Name) or (
-        isinstance(target_expr, _Member)
-        and uses_direct_member_access(target_expr, scope_context=scope_context)
-    ):
-        emitted_target = emit_gml_expression(
-            target_expr,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        return emitted_target, lambda value: [f"{emitted_target} = {value}"]
-
-    raise GMLTranspileError("Assignment target must be assignable")
+    if collection is not None:
+        return collection
+    if mode == "expression" and not isinstance(target_expr, _Name | _Member):
+        raise GMLTranspileError("Assignment target must be assignable")
+    if emitted is None:
+        emitted = emit_gml_expression(target_expr, local_names, scope_context=scope_context).text
+    return _AssignmentTarget(emitted, lambda value: [f"{emitted} = {value}"])
 
 
-def _member_backed_array_assignment_lines(
-    target_expr: _Expression,
+def _member_backed_array_target(
+    expr: _Index | _ArrayRefAccess,
     local_names: MutableSet[str],
     instance_variables: MutableSet[str] | None,
-    scope_context: _ScopeContext,
+    scope: _ScopeContext,
     generated_counter: list[int],
-    value: str,
+    prelude: list[str],
+) -> _AssignmentTarget:
+    # Materialize undefined arrays and write the updated array back to its owner.
+    owner = _assignment_target("", expr.target, local_names, instance_variables, scope, generated_counter, prelude)
+    index = emit_gml_expression(expr.index, local_names, scope_context=scope).text
+    index = cache_assignment_part(prelude, expr.index, index, generated_counter, "_gml_array_index")
+    array = next_generated_name_from_counter(generated_counter, "_gml_array_target")
+    prelude.extend([
+        f"var {array} = {owner.read}",
+        f"if GMRuntime.is_undefined({array}):",
+        f"\t{array} = []",
+    ])
+    return _AssignmentTarget(
+        f"GMRuntime.gml_array_get({array}, {index})",
+        lambda value: [f"GMRuntime.gml_array_set({array}, {index}, {value})", *owner.write(array)],
+    )
+
+
+def _assignment_lines(
+    target: _AssignmentTarget,
     operator: str,
-    prelude_lines: list[str],
-    value_prelude_lines: Iterable[str],
-) -> list[str] | None:
-    if not isinstance(target_expr, _Index | _ArrayRefAccess):
-        return None
-    if not isinstance(target_expr.target, (_Member, _StructAccess)):
-        return None
-
-    container_reader, container_writer = _assignment_target_reader_writer(
-        "",
-        target_expr.target,
-        local_names,
-        instance_variables,
-        scope_context,
-        generated_counter,
-        prelude_lines,
-    )
-    index = emit_gml_expression(
-        target_expr.index,
-        local_names,
-        scope_context=scope_context,
-    ).text
-    index = cache_assignment_part(
-        prelude_lines,
-        target_expr.index,
-        index,
-        generated_counter,
-        "_gml_array_index",
-    )
-    container_name = next_generated_name_from_counter(generated_counter, "_gml_array_target")
-    setup_lines = [
-        *prelude_lines,
-        f"var {container_name} = {container_reader}",
-        f"if GMRuntime.is_undefined({container_name}):",
-        f"\t{container_name} = []",
-    ]
-    writeback_lines = [
-        f"GMRuntime.gml_array_set({container_name}, {index}, {value})",
-        *container_writer(container_name),
-    ]
-    if operator in ("=", ":="):
-        return [*setup_lines, *writeback_lines]
-    if operator == "??=":
-        return _nullish_assignment_lines(
-            setup_lines,
-            f"GMRuntime.gml_array_get({container_name}, {index})",
-            value_prelude_lines,
-            writeback_lines,
-        )
-    if operator in COMPOUND_RUNTIME_FUNCTIONS:
-        helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-        return [
-            *setup_lines,
-            f"GMRuntime.gml_array_set({container_name}, {index}, "
-            f"GMRuntime.{helper}(GMRuntime.gml_array_get({container_name}, {index}), {value}))",
-            *container_writer(container_name),
-        ]
-    raise GMLTranspileError("Unsupported member-backed array assignment operator")
-
-
-def _transpile_assignment_expression_to_temp(
-    source: str,
-    local_names: MutableSet[str],
-    instance_variables: MutableSet[str] | None,
-    enum_values: MutableMapping[str, dict[str, int]] | None = None,
-    enum_names: Iterable[str] | None = None,
-    scope_context: _ScopeContext | None = None,
-    macro_values: Mapping[str, str] | None = None,
-    generated_counter: list[int] | None = None,
-    result_required: bool = True,
-) -> tuple[list[str], str]:
-    scope_context = normalize_scope_context(scope_context)
-    macro_values = macro_values or {}
-    generated_counter = generated_counter if generated_counter is not None else [0]
-    assignment = split_assignment(source)
-    if assignment is None:
-        prelude_lines, value_source = _lower_mutation_expressions(
-            source,
-            local_names,
-            instance_variables,
-            enum_values,
-            enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
-            generated_counter=generated_counter,
-        )
-        return prelude_lines, transpile_gml_expression(
-            value_source,
-            local_names,
-            enum_values,
-            enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
-        )
-
-    target, operator, value = assignment
-    target_expr = _parse_assignment_target(
-        target,
-        local_names,
-        enum_values=enum_values,
-        enum_names=enum_names,
-        scope_context=scope_context,
-        macro_values=macro_values,
-    )
-    prelude_lines: list[str] = []
-    current_value, write_value = _assignment_target_reader_writer(
-        target,
-        target_expr,
-        local_names,
-        instance_variables,
-        scope_context=scope_context,
-        generated_counter=generated_counter,
-        prelude_lines=prelude_lines,
-    )
-
-    if operator in ("=", ":="):
-        rhs_lines, rhs_value = _transpile_assignment_expression_to_temp(
-            value,
-            local_names,
-            instance_variables,
-            enum_values=enum_values,
-            enum_names=enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
-            generated_counter=generated_counter,
-            result_required=True,
-        )
-        if not result_required:
-            return [
-                *prelude_lines,
-                *rhs_lines,
-                *write_value(rhs_value),
-            ], rhs_value
-        result_name = next_generated_name_from_counter(
-            generated_counter,
-            "_gml_assignment_value",
-        )
-        local_names.add(result_name)
-        return [
-            *prelude_lines,
-            *rhs_lines,
-            f"var {result_name} = {rhs_value}",
-            *write_value(result_name),
-        ], result_name
-
-    if operator == "??=":
-        result_name = next_generated_name_from_counter(
-            generated_counter,
-            "_gml_assignment_value",
-        )
-        local_names.add(result_name)
-        rhs_lines, rhs_value = _transpile_assignment_expression_to_temp(
-            value,
-            local_names,
-            instance_variables,
-            enum_values=enum_values,
-            enum_names=enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
-            generated_counter=generated_counter,
-            result_required=True,
-        )
-        return [
-            *prelude_lines,
-            f"var {result_name} = {current_value}",
-            f"if GMRuntime.gml_is_nullish({result_name}):",
-            *indent_lines(rhs_lines),
-            *indent_lines([f"{result_name} = {rhs_value}"]),
-            *indent_lines(write_value(result_name)),
-        ], result_name
-
-    if operator in COMPOUND_RUNTIME_FUNCTIONS:
-        rhs_lines, rhs_value = _transpile_assignment_expression_to_temp(
-            value,
-            local_names,
-            instance_variables,
-            enum_values=enum_values,
-            enum_names=enum_names,
-            scope_context=scope_context,
-            macro_values=macro_values,
-            generated_counter=generated_counter,
-            result_required=True,
-        )
-        helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
-        result_name = next_generated_name_from_counter(
-            generated_counter,
-            "_gml_assignment_value",
-        )
-        local_names.add(result_name)
-        return [
-            *prelude_lines,
-            *rhs_lines,
-            f"var {result_name} = GMRuntime.{helper}({current_value}, {rhs_value})",
-            *write_value(result_name),
-        ], result_name
-
-    raise GMLTranspileError("Unsupported assignment expression operator")
-
-
-def _transpile_assignment_to_emitted_value(
-    target: str,
     value: str,
-    local_names: MutableSet[str],
-    instance_variables: MutableSet[str] | None,
-    enum_values: MutableMapping[str, dict[str, int]] | None = None,
-    enum_names: Iterable[str] | None = None,
-    scope_context: _ScopeContext | None = None,
-    macro_values: Mapping[str, str] | None = None,
-    generated_counter: list[int] | None = None,
+    prelude: list[str],
+    value_prelude: list[str],
+    generated_counter: list[int],
 ) -> list[str]:
-    scope_context = normalize_scope_context(scope_context)
-    macro_values = macro_values or {}
-    generated_counter = generated_counter if generated_counter is not None else [0]
-    reject_constant_assignment_target_name(target, macro_values.keys())
-    target_expr = parse_gml_expression(
-        target,
-        enum_values,
-        enum_names,
-        macro_values=macro_values,
-        scope_context=scope_context,
-    )
-    reject_enum_assignment_target(target_expr, enum_names)
-    reject_readonly_builtin_assignment_target(target_expr, local_names)
-    if isinstance(target_expr, _Name):
-        reject_asset_identifier_name(target_expr.value, scope_context)
-    static_target = _static_scope_assignment_parts(target_expr, scope_context)
-    if static_target is not None:
-        static_scope, member_name = static_target
-        return [f"GMRuntime.gml_struct_set({static_scope}, {member_name}, {value})"]
-    global_target = _global_scope_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context,
-    )
-    if global_target is not None:
-        global_scope, member_name = global_target
-        return [_global_scope_write(global_scope, member_name, value)]
-    motion_target = _motion_assignment_parts(target_expr, local_names, scope_context)
-    if motion_target is not None:
-        instance_target, member_name = motion_target
-        return [f"GMRuntime.gml_motion_set_{member_name}({instance_target}, {value})"]
-    dynamic_target = _dynamic_instance_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context,
-    )
-    if dynamic_target is not None:
-        instance_target, member_name = dynamic_target
-        return [
-            "GMRuntime.gml_variable_instance_set("
-            f"{instance_target}, {member_name}, {value})"
-        ]
-    scoped_target = _scoped_instance_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context,
-    )
-    if scoped_target is not None:
-        instance_target, member_name = scoped_target
-        return [
-            "GMRuntime.gml_variable_instance_set("
-            f"{instance_target}, {member_name}, {value})"
-        ]
-    if _is_alarm_array_access(target_expr, local_names):
-        index = _alarm_array_index(target_expr, local_names, scope_context)
-        return [_alarm_array_set(scope_context, index, value)]
-    _record_instance_assignment(target, local_names, instance_variables)
-    array_writeback_lines = _member_backed_array_assignment_lines(
-        target_expr,
-        local_names,
-        instance_variables,
-        scope_context,
-        generated_counter,
-        value,
-        "=",
-        [],
-        (),
-    )
-    if array_writeback_lines is not None:
-        return array_writeback_lines
-    if isinstance(target_expr, (_Index, _ArrayRefAccess)):
-        container = emit_gml_expression(
-            target_expr.target,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        index = emit_gml_expression(
-            target_expr.index,
-            local_names,
-            scope_context=scope_context,
-        ).text
-        return [f"GMRuntime.gml_array_set({container}, {index}, {value})"]
-    ds_map_target = _ds_map_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context=scope_context,
-    )
-    if ds_map_target is not None:
-        container, key = ds_map_target
-        return [f"GMRuntime.gml_ds_map_set({container}, {key}, {value})"]
-    ds_list_target = _ds_list_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context=scope_context,
-    )
-    if ds_list_target is not None:
-        container, index = ds_list_target
-        return [f"GMRuntime.gml_ds_list_set({container}, {index}, {value})"]
-    ds_grid_target = _ds_grid_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context=scope_context,
-    )
-    if ds_grid_target is not None:
-        container, x_index, y_index = ds_grid_target
-        return [f"GMRuntime.gml_ds_grid_set({container}, {x_index}, {y_index}, {value})"]
-    selector_target = _selector_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context=scope_context,
-    )
-    if selector_target is not None:
-        container, key = selector_target
-        return [f"GMRuntime.gml_selector_set({container}, {key}, {value})"]
-    struct_target = _struct_assignment_parts(
-        target_expr,
-        local_names,
-        scope_context=scope_context,
-    )
-    if struct_target is not None:
-        container, key = struct_target
-        return [f"GMRuntime.gml_struct_set({container}, {key}, {value})"]
-    emitted_target = emit_gml_expression(
-        target_expr,
-        local_names,
-        scope_context=scope_context,
-    ).text
-    return [f"{emitted_target} = {value}"]
+    if operator in ("=", ":="):
+        return [*prelude, *target.write(value)]
 
+    current = target.read
+    args = target.selector_args
+    if operator == "??=":
+        if args is not None:
+            if not value_prelude:
+                return [*prelude, f"GMRuntime.gml_selector_set_if_nullish({args}, func(): return {value})"]
+            current = next_generated_name_from_counter(generated_counter, "_gml_selector_value")
+            prelude.append(f"var {current} = {target.read}")
+        return _nullish_assignment_lines(prelude, current, value_prelude, target.write(value))
 
-def _selector_assignment_parts(
-    target_expr: _Expression,
-    local_names: Iterable[str],
-    scope_context: _ScopeContext | None = None,
-) -> tuple[str, str] | None:
-    scope_context = normalize_scope_context(scope_context)
-    if not isinstance(target_expr, _Member) or uses_direct_member_access(
-        target_expr,
-        scope_context=scope_context,
-    ):
-        return None
-    container = emit_instance_keyword_argument(
-        target_expr.target,
-        local_names,
-        scope_context=scope_context,
-    )
-    return container, json.dumps(target_expr.member)
+    helper = COMPOUND_RUNTIME_FUNCTIONS[operator]
+    if args is not None:
+        current = next_generated_name_from_counter(generated_counter, "_gml_selector_value")
+        return [
+            *prelude,
+            f"GMRuntime.gml_selector_update({args}, func({current}): return GMRuntime.{helper}({current}, {value}))",
+        ]
+    return [*prelude, *target.write(f"GMRuntime.{helper}({current}, {value})")]

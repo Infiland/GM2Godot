@@ -1,91 +1,31 @@
 from __future__ import annotations
 
 import os
-import shutil
 import sys
-import tempfile
-import threading
 import unittest
-from datetime import date
-from typing import Any, ClassVar, cast
 
 if (PROJECT_ROOT := os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from src.conversion.conversion_outcome import ConversionCounts, ConversionOutcome
-from src.conversion.converter import CONVERSION_CATEGORIES, Converter
 from src.conversion.godot_validation import (
     find_godot_binary,
     validate_generated_godot_project,
 )
-from src.gui.setting_value import SettingValue
 from tests.conversion_outcome_helpers import completed_conversion_step_ledger
-
-
-def _get_simple_topdown_path():
-    """Return SimpleTopDown project path from env var, or None if unavailable."""
-    path = os.environ.get("SIMPLE_TOPDOWN_PROJECT_PATH")
-    if not path or not os.path.isdir(path):
-        return None
-    return path
+from tests.gamemaker_project_support import ConvertedProjectCase, sample_project_path
 
 
 @unittest.skipUnless(
-    _get_simple_topdown_path(),
+    sample_project_path("SIMPLE_TOPDOWN_PROJECT_PATH"),
     "SIMPLE_TOPDOWN_PROJECT_PATH not set or not a valid directory",
 )
-class TestSimpleTopDownConversion(unittest.TestCase):
+class TestSimpleTopDownConversion(ConvertedProjectCase):
     """Integration test: convert the SimpleTopDown GameMaker test project."""
 
-    project_path: ClassVar[str | None]
-    godot_dir: ClassVar[str]
-    logs: ClassVar[list[str]]
-
     @classmethod
-    def setUpClass(cls):
-        cls.project_path = _get_simple_topdown_path()
-        today = date.today().strftime("%Y%m%d")
-        cls.godot_dir = tempfile.mkdtemp(prefix=f"simple_topdown_{today}_")
-
-        with open(os.path.join(cls.godot_dir, "project.godot"), "w", encoding="utf-8") as f:
-            f.write(
-                '[gd_resource]\n\n'
-                '[application]\n'
-                'config/name="Placeholder"\n'
-                'config/icon="res://old_icon.png"\n'
-            )
-
-        all_keys = (
-            CONVERSION_CATEGORIES["assets"]
-            + CONVERSION_CATEGORIES["project"]
-            + CONVERSION_CATEGORIES["wip"]
-        )
-        settings = {key: SettingValue(True) for key in all_keys}
-
-        cls.logs = []
-        conversion_running = threading.Event()
-        conversion_running.set()
-
-        def log_message(msg: object) -> None:
-            cls.logs.append(str(msg))
-
-        def ignore_progress(_value: object) -> None:
-            return None
-
-        def ignore_status(_msg: object) -> None:
-            return None
-
-        converter = cast(Any, Converter)(
-            log_callback=log_message,
-            progress_callback=ignore_progress,
-            status_callback=ignore_status,
-            conversion_running=conversion_running,
-            compact_logging=True,
-        )
-        outcome = cast(
-            ConversionOutcome,
-            converter.convert(cls.project_path, "windows", cls.godot_dir, settings),
-        )
+    def setUpClass(cls) -> None:
+        outcome, all_keys = cls.convert_sample("SIMPLE_TOPDOWN_PROJECT_PATH", "simple_topdown")
         expected_outcome = ConversionOutcome(
             state="partial",
             steps=completed_conversion_step_ledger(all_keys),
@@ -118,11 +58,6 @@ class TestSimpleTopDownConversion(unittest.TestCase):
                 "SimpleTopDown unexpectedly generated icons from missing input: "
                 + ", ".join(unexpected_icons)
             )
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        if hasattr(cls, "godot_dir") and os.path.isdir(cls.godot_dir):
-            shutil.rmtree(cls.godot_dir)
 
     def _find_generated_file(self, resource_dir: str, filename: str) -> str:
         root_dir = os.path.join(self.godot_dir, resource_dir)

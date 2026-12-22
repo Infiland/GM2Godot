@@ -1,8 +1,6 @@
 import json
 import os
-import shutil
 import sys
-import tempfile
 import threading
 import unittest
 
@@ -15,6 +13,7 @@ from src.conversion.converter import Converter
 from src.conversion.diagnostics import DiagnosticCollector
 from src.conversion.project_source_paths import ResolvedProjectSourcePath
 from src.conversion.shaders import ShaderConverter
+from tests.converter_test_support import ProjectBoundaryCase, ProjectDirectoryCase, diagnostics_for
 
 SAMPLE_FSH = """\
 precision highp float;
@@ -32,13 +31,11 @@ class _EnabledSetting:
         return True
 
 
-class TestShaderConverterBasic(unittest.TestCase):
+class TestShaderConverterBasic(ProjectDirectoryCase):
     """Test ShaderConverter converts .fsh files to .gdshader."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         shaders_dir = os.path.join(self.gm_dir, "shaders")
         os.makedirs(shaders_dir)
@@ -47,17 +44,8 @@ class TestShaderConverterBasic(unittest.TestCase):
         with open(self.fsh_path, "w", encoding="utf-8") as f:
             f.write(SAMPLE_FSH)
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self):
-        return ShaderConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(ShaderConverter)
 
     def test_creates_gdshader_file(self):
         converter = self._make_converter()
@@ -98,13 +86,7 @@ class TestShaderConverterBasic(unittest.TestCase):
                 os.unlink(stage_path)
                 return assets
 
-        converter = UnlinkAfterDiscoveryShaderConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(UnlinkAfterDiscoveryShaderConverter)
         converter.convert_all()
 
         output = os.path.join(
@@ -150,13 +132,7 @@ class TestShaderConverterBasic(unittest.TestCase):
                 os.unlink(fragment_path)
                 return assets
 
-        converter = UnlinkFragmentAfterDiscoveryShaderConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(UnlinkFragmentAfterDiscoveryShaderConverter)
 
         converter.convert_all()
 
@@ -251,35 +227,21 @@ class TestShaderConverterBasic(unittest.TestCase):
         self.assertIn("TEXTURE", content)
 
 
-class TestShaderConverterEmpty(unittest.TestCase):
+class TestShaderConverterEmpty(ProjectDirectoryCase):
     """No shaders directory should not crash."""
 
-    def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
         # No shaders directory created
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_no_shaders_dir_no_crash(self):
-        converter = ShaderConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(ShaderConverter)
         converter.convert_all()  # should not raise
         self.assertTrue(len(self.logs) > 0,
                         "Expected log message when shaders directory missing")
 
 
-class TestShaderGeneratedPathCollisions(unittest.TestCase):
+class TestShaderGeneratedPathCollisions(ProjectDirectoryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
+        super().setUp()
         for resource_name, marker in (("shdGlow", "MARKER_ONE"), ("shd_glow", "MARKER_TWO")):
             shader_dir = os.path.join(self.gm_dir, "shaders", resource_name)
             os.makedirs(shader_dir)
@@ -291,18 +253,8 @@ class TestShaderGeneratedPathCollisions(unittest.TestCase):
             with open(os.path.join(shader_dir, resource_name + ".fsh"), "w", encoding="utf-8") as shader_file:
                 shader_file.write(SAMPLE_FSH + "\n// " + marker + "\n")
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_emitted_shaders_match_collision_safe_registry_paths(self) -> None:
-        converter = ShaderConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda _message: None,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(ShaderConverter, log_callback=lambda _message: None)
         converter.convert_all()
 
         paths = build_asset_output_paths(self.gm_dir, self.godot_dir)["shaders"]
@@ -319,15 +271,7 @@ class TestShaderGeneratedPathCollisions(unittest.TestCase):
         self.assertIn("MARKER_TWO", contents[1])
 
 
-class TestShaderAssetOwnershipAndStages(unittest.TestCase):
-    def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
+class TestShaderAssetOwnershipAndStages(ProjectDirectoryCase):
     def _write_shader_asset(
         self,
         resource_name: str,
@@ -384,14 +328,7 @@ class TestShaderAssetOwnershipAndStages(unittest.TestCase):
             )
 
     def _convert(self) -> None:
-        ShaderConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda _message: None,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=2,
-        ).convert_all()
+        self.make_converter(ShaderConverter, log_callback=lambda _message: None, max_workers=2).convert_all()
 
     def test_dual_stage_asset_publishes_one_complete_shader(self) -> None:
         vertex_source = """\
@@ -481,16 +418,7 @@ void main()
         self.assertEqual(generated_shaders, [output_path])
 
 
-class TestShaderManifestOutcomeAccounting(unittest.TestCase):
-    def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
+class TestShaderManifestOutcomeAccounting(ProjectDirectoryCase):
     def _write_yyp(self, resources: list[dict[str, object]]) -> None:
         with open(
             os.path.join(self.gm_dir, "ShaderAccounting.yyp"),
@@ -517,14 +445,8 @@ class TestShaderManifestOutcomeAccounting(unittest.TestCase):
         *,
         diagnostics: DiagnosticCollector | None = None,
     ) -> ShaderConverter:
-        return ShaderConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=2,
-            diagnostics=diagnostics,
+        return self.make_converter(
+            ShaderConverter, log_callback=self.logs.append, max_workers=2, diagnostics=diagnostics,
         )
 
     def test_missing_only_manifest_shader_makes_converter_outcome_partial(
@@ -762,11 +684,7 @@ class TestShaderManifestOutcomeAccounting(unittest.TestCase):
             converter.conversion_step_result().resources,
             ConversionCounts(requested=1, skipped=1),
         )
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SHADER-SOURCE-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-SHADER-SOURCE-UNAVAILABLE")
         self.assertEqual(len(unavailable), 1, unavailable)
         self.assertEqual(unavailable[0].resource, "shd_empty")
 
@@ -855,19 +773,11 @@ class TestShaderManifestOutcomeAccounting(unittest.TestCase):
         )
 
 
-class TestShaderSourcePathContainment(unittest.TestCase):
+class TestShaderSourcePathContainment(ProjectBoundaryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.outside_dir = tempfile.mkdtemp()
+        super().setUp()
         os.makedirs(os.path.join(self.gm_dir, "shaders"))
         self.diagnostics = DiagnosticCollector()
-        self.logs: list[str] = []
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-        shutil.rmtree(self.outside_dir)
 
     @staticmethod
     def _write_json(path: str, value: object) -> None:
@@ -899,21 +809,10 @@ class TestShaderSourcePathContainment(unittest.TestCase):
         return yyp_path
 
     def _make_converter(self) -> ShaderConverter:
-        return ShaderConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            diagnostics=self.diagnostics,
-        )
+        return self.make_converter(ShaderConverter, log_callback=self.logs.append, diagnostics=self.diagnostics)
 
     def _source_path_rejections(self):
-        return [
-            diagnostic
-            for diagnostic in self.diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        return diagnostics_for(self.diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
 
     def _generated_shaders(self) -> list[str]:
         return [
@@ -1361,13 +1260,11 @@ class TestShaderSourcePathContainment(unittest.TestCase):
         self.assertEqual(rejected[0].manifest_entry, "shader stage")
 
 
-class TestShaderConverterSubfolders(unittest.TestCase):
+class TestShaderConverterSubfolders(ProjectDirectoryCase):
     """Test that shaders respect GameMaker's folder hierarchy."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         # Create a shader in a named directory with a .yy specifying subfolder
         shader_dir = os.path.join(self.gm_dir, "shaders", "sh_blur")
@@ -1377,17 +1274,8 @@ class TestShaderConverterSubfolders(unittest.TestCase):
         with open(os.path.join(shader_dir, "sh_blur.yy"), "w") as f:
             f.write('{"name": "sh_blur", "parent": {"name": "Effects", "path": "folders/Shaders/Effects.yy",},}')
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_shader_in_subfolder(self):
-        converter = ShaderConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(ShaderConverter)
         converter.convert_all()
 
         expected = os.path.join(self.godot_dir, "shaders", "effects", "sh_blur.gdshader")

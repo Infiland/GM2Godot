@@ -5,7 +5,6 @@ import os
 import posixpath
 import shutil
 import sys
-import tempfile
 import threading
 import unittest
 from unittest.mock import MagicMock, patch
@@ -23,15 +22,19 @@ from src.conversion.included_files_parts import (
     native_windows as _included_windows,
 )
 from src.conversion.project_source_paths import ResolvedProjectSourcePath
+from tests.converter_test_support import (
+    ProjectBoundaryCase,
+    ProjectDirectoryCase,
+    assert_resource_counts,
+    diagnostics_for,
+)
 
 
-class TestIncludedFilesConverterBasic(unittest.TestCase):
+class TestIncludedFilesConverterBasic(ProjectDirectoryCase):
     """Test IncludedFilesConverter copies datafiles to the Godot project."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         datafiles_dir = os.path.join(self.gm_dir, "datafiles")
         os.makedirs(datafiles_dir)
@@ -40,17 +43,8 @@ class TestIncludedFilesConverterBasic(unittest.TestCase):
         with open(self.test_file, "w", encoding="utf-8") as f:
             f.write("test content")
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self):
-        return IncludedFilesConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(IncludedFilesConverter)
 
     def test_copies_file_to_godot(self):
         converter = self._make_converter()
@@ -178,12 +172,7 @@ class TestIncludedFilesConverterBasic(unittest.TestCase):
         converter.convert_all()
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, completed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
 
     def test_repeated_conversion_accounts_for_the_current_resource_set(self):
         converter = self._make_converter()
@@ -197,12 +186,7 @@ class TestIncludedFilesConverterBasic(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=2, executed=2, completed=2),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=2)
 
     def test_registry_publication_failure_restores_previous_output_pair(self):
         converter = self._make_converter()
@@ -266,25 +250,14 @@ class TestIncludedFilesConverterBasic(unittest.TestCase):
             self.assertEqual(output_file.read(), "test content")
         with open(registry_path, "rb") as registry_file:
             self.assertEqual(registry_file.read(), previous_registry)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, failed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
 
 
-class TestIncludedFilesManifestAccounting(unittest.TestCase):
+class TestIncludedFilesManifestAccounting(ProjectDirectoryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
+        super().setUp()
         self.datafiles_dir = os.path.join(self.gm_dir, "datafiles")
         os.makedirs(self.datafiles_dir)
-        self.logs: list[str] = []
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
 
     def _write_yyp(self, files: list[tuple[str, str]]) -> None:
         with open(
@@ -309,14 +282,8 @@ class TestIncludedFilesManifestAccounting(unittest.TestCase):
         self,
         diagnostics: DiagnosticCollector | None = None,
     ) -> IncludedFilesConverter:
-        return IncludedFilesConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            diagnostics=diagnostics,
-            max_workers=1,
+        return self.make_converter(
+            IncludedFilesConverter, log_callback=self.logs.append, diagnostics=diagnostics, max_workers=1,
         )
 
     def test_missing_only_declared_file_makes_conversion_partial(self) -> None:
@@ -399,17 +366,7 @@ class TestIncludedFilesManifestAccounting(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=3,
-                executed=2,
-                completed=2,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=3, executed=2, completed=2, skipped=1)
         safe_output = os.path.join(
             self.godot_dir,
             "included_files",
@@ -435,12 +392,7 @@ class TestIncludedFilesManifestAccounting(unittest.TestCase):
         )
         with open(disk_only_output, "r", encoding="utf-8") as output_file:
             self.assertEqual(output_file.read(), "orphan")
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code
-            == "GM2GD-INCLUDED-FILE-SOURCE-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-INCLUDED-FILE-SOURCE-UNAVAILABLE")
         self.assertEqual(len(unavailable), 1)
         self.assertEqual(unavailable[0].resource, "missing.txt")
         with open(
@@ -469,12 +421,7 @@ class TestIncludedFilesManifestAccounting(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, completed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
 
     def test_manifest_declared_yy_payload_is_copied(self) -> None:
         source_path = os.path.join(self.datafiles_dir, "payload.yy")
@@ -506,12 +453,7 @@ class TestIncludedFilesManifestAccounting(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, skipped=1),
-        )
+        assert_resource_counts(self, converter, requested=1, skipped=1)
         diagnostic_codes = {
             diagnostic.code for diagnostic in diagnostics.diagnostics()
         }
@@ -522,13 +464,11 @@ class TestIncludedFilesManifestAccounting(unittest.TestCase):
         )
 
 
-class TestIncludedFilesConverterNestedDirs(unittest.TestCase):
+class TestIncludedFilesConverterNestedDirs(ProjectDirectoryCase):
     """Test that nested Included Files use GameMaker's packaged names."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         # Create nested structure like the Asteroids++ project
         langs_dir = os.path.join(self.gm_dir, "datafiles", "Languages")
@@ -541,22 +481,11 @@ class TestIncludedFilesConverterNestedDirs(unittest.TestCase):
         with open(os.path.join(modding_dir, "ranks.txt"), "w", encoding="utf-8") as f:
             f.write("rank data")
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(
         self,
         diagnostics: DiagnosticCollector | None = None,
     ) -> IncludedFilesConverter:
-        return IncludedFilesConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-            diagnostics=diagnostics,
-            max_workers=1,
-        )
+        return self.make_converter(IncludedFilesConverter, diagnostics=diagnostics, max_workers=1)
 
     def test_normalizes_nested_packaged_paths(self):
         converter = self._make_converter()
@@ -618,11 +547,7 @@ class TestIncludedFilesConverterNestedDirs(unittest.TestCase):
                 with open(output_path, "r", encoding="utf-8") as output_file:
                     self.assertEqual(output_file.read(), content)
 
-        collision_diagnostics = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-INCLUDED-FILE-PATH-COLLISION"
-        ]
+        collision_diagnostics = diagnostics_for(diagnostics, "GM2GD-INCLUDED-FILE-PATH-COLLISION")
         self.assertEqual(len(collision_diagnostics), 1)
         collision = collision_diagnostics[0]
         self.assertEqual(collision.severity, "warning")
@@ -631,12 +556,7 @@ class TestIncludedFilesConverterNestedDirs(unittest.TestCase):
         self.assertEqual(collision.resource_type, "included_file")
         self.assertIn("'read_me.txt' -> 'read_me.txt'", collision.message)
         self.assertIn("'Read Me.txt' -> 'read_me_3.txt'", collision.message)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=5, executed=5, completed=5),
-        )
+        assert_resource_counts(self, converter, requested=5, executed=5, completed=5)
         with open(
             os.path.join(
                 self.godot_dir,
@@ -688,11 +608,7 @@ class TestIncludedFilesConverterNestedDirs(unittest.TestCase):
         with open(nested_output, "r", encoding="utf-8") as output_file:
             self.assertEqual(output_file.read(), "nested file")
 
-        collision_diagnostics = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-INCLUDED-FILE-PATH-COLLISION"
-        ]
+        collision_diagnostics = diagnostics_for(diagnostics, "GM2GD-INCLUDED-FILE-PATH-COLLISION")
         self.assertEqual(len(collision_diagnostics), 1)
         collision = collision_diagnostics[0]
         self.assertEqual(collision.resource, "foo_bar")
@@ -705,21 +621,14 @@ class TestIncludedFilesConverterNestedDirs(unittest.TestCase):
             "'Foo Bar/item.txt' -> 'foo_bar/item.txt'",
             collision.message,
         )
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=4, executed=4, completed=4),
-        )
+        assert_resource_counts(self, converter, requested=4, executed=4, completed=4)
 
 
-class TestIncludedFilesConverterSkipsYY(unittest.TestCase):
+class TestIncludedFilesConverterSkipsYY(ProjectDirectoryCase):
     """Test that .yy metadata files are skipped."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
 
         datafiles_dir = os.path.join(self.gm_dir, "datafiles")
         os.makedirs(datafiles_dir)
@@ -729,17 +638,8 @@ class TestIncludedFilesConverterSkipsYY(unittest.TestCase):
         with open(os.path.join(datafiles_dir, "datafiles.yy"), "w", encoding="utf-8") as f:
             f.write("{}")
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_skips_yy_files(self):
-        converter = IncludedFilesConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(IncludedFilesConverter)
         converter.convert_all()
 
         included_dir = os.path.join(self.godot_dir, "included_files")
@@ -747,62 +647,30 @@ class TestIncludedFilesConverterSkipsYY(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(included_dir, "datafiles.yy")))
 
 
-class TestIncludedFilesConverterMissingFolder(unittest.TestCase):
+class TestIncludedFilesConverterMissingFolder(ProjectDirectoryCase):
     """When the datafiles folder does not exist the converter should log an error."""
 
-    def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_missing_datafiles_no_crash(self):
-        converter = IncludedFilesConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(IncludedFilesConverter)
         converter.convert_all()
         self.assertTrue(len(self.logs) > 0,
                         "Expected at least one log message for missing datafiles folder")
 
 
-class TestIncludedFilesConverterSourceContainment(unittest.TestCase):
+class TestIncludedFilesConverterSourceContainment(ProjectBoundaryCase):
     def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.outside_dir = tempfile.mkdtemp()
+        super().setUp()
         self.datafiles_dir = os.path.join(self.gm_dir, "datafiles")
         os.makedirs(self.datafiles_dir)
-        self.logs: list[str] = []
         self.diagnostics = DiagnosticCollector()
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-        shutil.rmtree(self.outside_dir)
-
     def _make_converter(self) -> IncludedFilesConverter:
-        return IncludedFilesConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=self.diagnostics,
+        return self.make_converter(
+            IncludedFilesConverter, log_callback=self.logs.append, max_workers=1, diagnostics=self.diagnostics,
         )
 
     def _source_path_rejections(self):
-        return [
-            diagnostic
-            for diagnostic in self.diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        return diagnostics_for(self.diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
 
     def _make_symlink(self, target: str, link_path: str) -> None:
         try:

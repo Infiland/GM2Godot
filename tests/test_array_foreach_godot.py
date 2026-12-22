@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -9,8 +8,9 @@ from pathlib import Path
 from src.conversion.gml_runtime import write_gml_runtime
 from src.conversion.gml_transpiler import transpile_gml_code
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
-    run_headless_scene,
+    require_smoke_godot,
+    run_smoke_scene,
+    smoke_scene_text,
     write_fixture_text as _write_text,
 )
 
@@ -19,9 +19,7 @@ class TestArrayForeachGodotSmoke(unittest.TestCase):
     def test_array_foreach_matches_lts_range_binding_and_mutation_semantics(
         self,
     ) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         binding_probe = transpile_gml_code(
             textwrap.dedent(
@@ -222,16 +220,7 @@ class TestArrayForeachGodotSmoke(unittest.TestCase):
             """
         ).replace("__BINDING_PROBE__", binding_probe)
 
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node")
 
         with tempfile.TemporaryDirectory() as godot_tmp:
             project_dir = Path(godot_tmp)
@@ -240,17 +229,7 @@ class TestArrayForeachGodotSmoke(unittest.TestCase):
             _write_text(project_dir / "smoke.gd", smoke_script)
             _write_text(project_dir / "smoke.tscn", smoke_scene)
 
-            try:
-                result = run_headless_scene(
-                    godot_binary, project_dir, "smoke.tscn", timeout=30
-                )
-            except subprocess.TimeoutExpired as exc:
-                output = (
-                    exc.output.decode("utf-8", errors="replace")
-                    if isinstance(exc.output, bytes)
-                    else str(exc.output or "")
-                )
-                self.fail("Godot array_foreach smoke timed out\n" + output)
+            result = run_smoke_scene(self, godot_binary, project_dir, "array_foreach")
 
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(

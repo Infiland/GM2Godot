@@ -4,7 +4,6 @@ import json
 import os
 import shutil
 import stat
-import subprocess
 import sys
 import unittest
 from collections.abc import Collection, Iterable, Mapping
@@ -15,7 +14,6 @@ if (PROJECT_ROOT := os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     sys.path.insert(0, PROJECT_ROOT)
 
 from src.conversion import included_files as included_files_module
-from src.conversion.conversion_outcome import ConversionCounts
 from src.conversion.included_file_paths import IncludedFilePathAssignment
 from src.conversion.included_file_registry import INCLUDED_FILE_REGISTRY_RELATIVE_PATH
 from src.conversion.included_files_parts import (
@@ -24,20 +22,19 @@ from src.conversion.included_files_parts import (
     file_publication as _included_file_publication,
     generation_matching as _included_generation_matching,
     guarded_mutations as _included_mutations,
-    locking as _included_locking,
     native_posix as _included_posix,
     native_windows as _included_windows,
     phase_observer as _included_phases,
     publisher as _included_publisher,
     record_io as _included_records,
     recorded_cleanup as _included_cleanup,
-    recovery as _included_recovery,
     recovery_codec as _included_codec,
     source_snapshots as _included_snapshots,
     staging as _included_staging,
     stat_metadata as _included_metadata,
 )
 from tests import included_files_support as _included_support
+from tests.converter_test_support import assert_resource_counts
 
 _included_files_transaction_debris = _included_support.included_files_transaction_debris
 _ModeledWindowsCleanupParentBinding = _included_support.ModeledWindowsCleanupParentBinding
@@ -287,55 +284,7 @@ class TestIncludedFilesManagedRootTransaction(_included_support.IncludedManagedR
         self.assertFalse(os.path.lexists(registry_path))
         self.assertFalse(os.path.lexists(registry_directory))
 
-        interruption_script = """
-import os
-import sys
-from src.conversion import included_files as included_files_module
-from src.conversion.included_files_parts import phase_observer as included_phase_observer
-from src.conversion.included_files import IncludedFilesConverter
-
-gm_path, godot_path = sys.argv[1:]
-
-def stop_after_phase(phase: str) -> None:
-    if phase == "new-registry-published":
-        os._exit(86)
-
-included_phase_observer.after_included_transaction_phase = stop_after_phase
-IncludedFilesConverter(
-    gm_path,
-    godot_path,
-    log_callback=lambda _message: None,
-    progress_callback=lambda _value: None,
-    conversion_running=lambda: True,
-    max_workers=1,
-).convert_all()
-"""
-        environment = os.environ.copy()
-        existing_python_path = environment.get("PYTHONPATH")
-        environment["PYTHONPATH"] = (
-            PROJECT_ROOT
-            if not existing_python_path
-            else PROJECT_ROOT + os.pathsep + existing_python_path
-        )
-        interrupted = subprocess.run(
-            (
-                sys.executable,
-                "-c",
-                interruption_script,
-                self.gm_dir,
-                self.godot_dir,
-            ),
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=environment,
-        )
-        self.assertEqual(
-            interrupted.returncode,
-            86,
-            interrupted.stdout + interrupted.stderr,
-        )
+        self._interrupt_conversion_at("new-registry-published")
         self.assertTrue(os.path.isdir(root_path))
         self.assertTrue(os.path.isfile(registry_path))
 
@@ -344,21 +293,6 @@ IncludedFilesConverter(
                 self.godot_dir
             )
         )
-
-        def recover() -> str | None:
-            project_lock = _included_locking.acquire_included_project_lock(
-                self.godot_dir,
-                project_identity,
-            )
-            try:
-                return _included_recovery.recover_included_output_set(
-                    self.godot_dir,
-                    project_identity,
-                )
-            finally:
-                _included_locking.release_included_project_lock(
-                    project_lock
-                )
 
         def assert_absent_generation() -> None:
             self.assertFalse(os.path.lexists(root_path))
@@ -370,12 +304,12 @@ IncludedFilesConverter(
                 {_included_constants.INCLUDED_FILES_LOCK_NAME},
             )
 
-        first_recovery = recover()
+        first_recovery = self._recover_project(self.godot_dir, project_identity)
         self.assertIsNotNone(first_recovery)
         self.assertIn("rolled back", first_recovery or "")
         assert_absent_generation()
 
-        self.assertIsNone(recover())
+        self.assertIsNone(self._recover_project(self.godot_dir, project_identity))
         assert_absent_generation()
 
     def test_noncanonical_reserved_temporaries_are_preserved_and_nonblocking(
@@ -402,22 +336,7 @@ IncludedFilesConverter(
             _included_codec.included_recovery_record_content(commit_payload)
         )
 
-        def recover() -> str | None:
-            project_lock = _included_locking.acquire_included_project_lock(
-                self.godot_dir,
-                project_identity,
-            )
-            try:
-                return _included_recovery.recover_included_output_set(
-                    self.godot_dir,
-                    project_identity,
-                )
-            finally:
-                _included_locking.release_included_project_lock(
-                    project_lock
-                )
-
-        self.assertIsNotNone(recover())
+        self.assertIsNotNone(self._recover_project(self.godot_dir, project_identity))
         committed_pair = self._pair_snapshot()
         invalid_records = {
             (
@@ -467,7 +386,7 @@ IncludedFilesConverter(
         with open(canonical_commit_temporary, "wb") as temporary_file:
             temporary_file.write(canonical_commit_content)
 
-        recovery_message = recover()
+        recovery_message = self._recover_project(self.godot_dir, project_identity)
 
         self.assertIsNotNone(recovery_message)
         self.assertIn("removed 1", recovery_message or "")
@@ -484,7 +403,7 @@ IncludedFilesConverter(
                     self.assertEqual(record_file.read(), expected_content)
         self.assertEqual(self._pair_snapshot(), committed_pair)
 
-        self.assertIsNotNone(recover())
+        self.assertIsNotNone(self._recover_project(self.godot_dir, project_identity))
         self.assertEqual(self._pair_snapshot(), committed_pair)
 
     def test_changed_payload_uses_the_normal_output_transaction(self) -> None:
@@ -854,12 +773,7 @@ IncludedFilesConverter(
                 )
             )
         )
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, failed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
         self._assert_no_transaction_debris()
 
     def test_fifo_in_staged_root_preserves_previous_pair(self) -> None:
@@ -896,12 +810,7 @@ IncludedFilesConverter(
             converter.convert_all()
 
         self.assertEqual(self._pair_snapshot(), previous_pair)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, failed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
         self._assert_no_transaction_debris()
 
     def test_torn_source_mutation_during_copy_preserves_previous_pair(
@@ -970,12 +879,7 @@ IncludedFilesConverter(
         self.assertNotEqual(streamed_payload, pre_mutation_payload)
         self.assertNotEqual(streamed_payload, post_mutation_payload)
         self.assertEqual(self._pair_snapshot(), previous_pair)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, failed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
         self._assert_no_transaction_debris()
 
     def test_same_size_staged_mutation_with_restored_mtime_is_rejected(
@@ -1028,12 +932,7 @@ IncludedFilesConverter(
 
         self.assertTrue(mutated)
         self.assertEqual(self._pair_snapshot(), previous_pair)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, failed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
         self.assertIsNotNone(preserved_staged_file)
         if preserved_staged_file is not None:
             with open(preserved_staged_file, "rb") as staged_file:
@@ -1105,12 +1004,7 @@ IncludedFilesConverter(
         self.assertFalse(os.path.lexists(final_root_path))
         self.assertFalse(os.path.lexists(final_registry_path))
         self.assertFalse(os.path.lexists(registry_directory))
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, failed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
         self._assert_no_transaction_debris()
 
     def test_preprepare_rollback_refuses_appeared_registry_before_read(
@@ -1193,12 +1087,7 @@ IncludedFilesConverter(
         self.assertEqual(appeared_registry_read_attempts, [])
         with open(final_registry_path, "rb") as registry_file:
             self.assertEqual(registry_file.read(), b"unknown appeared registry")
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, failed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
         debris = _included_files_transaction_debris(self.godot_dir)
         self.assertEqual(len(debris), 2)
         stage_relative_path = debris[0]
@@ -1326,12 +1215,7 @@ IncludedFilesConverter(
                     ),
                 ),
             )
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, failed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
 
     def test_cancelled_rollback_preserves_unknown_stage_content(self) -> None:
         converter = self._converter(max_workers=1)
@@ -1658,12 +1542,7 @@ IncludedFilesConverter(
                 converter.convert_all()
 
         self.assertEqual(self._pair_snapshot(), previous_pair)
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, executed=1, failed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
         self._assert_no_transaction_debris()
 
     @unittest.skipUnless(os.name == "nt", "requires native Windows semantics")

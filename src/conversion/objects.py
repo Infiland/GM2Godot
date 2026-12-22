@@ -53,6 +53,7 @@ from src.conversion.instance_change_events import (
 )
 from src.conversion.instance_change_names import InstanceChangeNames, collect_instance_change_names
 from src.conversion.json_values import JsonObject, JsonValue
+from src.conversion.manifest_resources import DeclaredResource, has_malformed_yyp, selected_declarations
 from src.conversion.object_metadata import capture_gamemaker_object_resource_reference
 from src.conversion.object_variables import (
     VARIABLE_DEFINITIONS_FUNCTION,
@@ -66,7 +67,6 @@ from src.conversion.object_variables import (
 from src.conversion.project_enums import collect_project_enum_values
 from src.conversion.project_macros import collect_project_macro_values
 from src.conversion.project_manifest import (
-    ProjectManifestDiagnostic,
     load_gamemaker_project_manifest,
 )
 from src.conversion.project_source_paths import (
@@ -178,14 +178,6 @@ class _EventTranspileScope:
     dynamic_names: set[str]
     enum_values: Mapping[str, Mapping[str, int]] | None
     macro_values: Mapping[str, str] | None
-
-
-@dataclass(frozen=True)
-class _DeclaredObjectResource:
-    name: str
-    source_path: str | None
-    owner_source_path: str | None
-    manifest_field: str | None
 
 
 @dataclass(frozen=True)
@@ -407,7 +399,7 @@ class ObjectConverter(BaseConverter):
 
     def _declared_object_resources(
         self,
-    ) -> tuple[_DeclaredObjectResource, ...] | None:
+    ) -> tuple[DeclaredResource, ...] | None:
         """Return base objects selected by a valid YYP, including rejected paths."""
         manifest = load_gamemaker_project_manifest(self.gm_project_path)
         self._record_project_manifest_source_path_diagnostics(
@@ -415,75 +407,14 @@ class ObjectConverter(BaseConverter):
             resource_type="object",
             include_project_sources=True,
         )
-        if manifest.yyp_path is None or any(
-            diagnostic.code == "GM2GD-PROJECT-YYP-MALFORMED"
-            for diagnostic in manifest.diagnostics
-        ):
+        if manifest.yyp_path is None or has_malformed_yyp(manifest):
             if manifest.yyp_path is not None:
                 self._safe_log(
                     get_localized("Console_Convertor_Objects_YYPFilterWarning")
                 )
             return None
 
-        declared: dict[str, _DeclaredObjectResource] = {}
-        for resource in manifest.find_resources(kind="objects"):
-            if not resource.name:
-                continue
-            field = (
-                f"{resource.source.field_path}.id.path"
-                if resource.source is not None and resource.source.field_path
-                else "resources[].id.path"
-            )
-            declared.setdefault(
-                resource.name,
-                _DeclaredObjectResource(
-                    name=resource.name,
-                    source_path=resource.path,
-                    owner_source_path=manifest.yyp_path,
-                    manifest_field=field,
-                ),
-            )
-
-        for diagnostic in manifest.diagnostics:
-            if (
-                diagnostic.code != "GM2GD-SOURCE-PATH-REJECTED"
-                or not diagnostic.resource
-                or not self._manifest_diagnostic_is_object(diagnostic)
-            ):
-                continue
-            declared.setdefault(
-                diagnostic.resource,
-                _DeclaredObjectResource(
-                    name=diagnostic.resource,
-                    source_path=None,
-                    owner_source_path=(
-                        diagnostic.source.path
-                        if diagnostic.source is not None
-                        else manifest.yyp_path
-                    ),
-                    manifest_field=(
-                        diagnostic.source.field_path
-                        if diagnostic.source is not None
-                        else None
-                    ),
-                ),
-            )
-
-        return tuple(declared.values())
-
-    @staticmethod
-    def _manifest_diagnostic_is_object(
-        diagnostic: ProjectManifestDiagnostic,
-    ) -> bool:
-        resource_kind = diagnostic.resource_kind
-        resource_type = diagnostic.resource_type
-        return (
-            isinstance(resource_kind, str)
-            and resource_kind.casefold() == "objects"
-        ) or (
-            isinstance(resource_type, str)
-            and resource_type.casefold() in {"object", "gmobject"}
-        )
+        return selected_declarations(manifest, "object")
 
     def _plan_manifest_objects(self) -> _ManifestObjectPlan | None:
         """Resolve declared objects without dropping unavailable declarations."""
@@ -494,40 +425,9 @@ class ObjectConverter(BaseConverter):
         available_subfolders: dict[str, str] = {}
         skipped_names: list[str] = []
         for resource in declared_resources:
-            if resource.source_path is None:
-                self._report_unavailable_declared_object(
-                    resource,
-                    reason="its manifest source path was rejected",
-                )
-                skipped_names.append(resource.name)
-                continue
-
-            resolved = self._resolve_project_source(
-                resource.source_path,
-                owner_source_path=resource.owner_source_path,
-                resource=resource.name,
-                resource_type="object",
-                field=resource.manifest_field,
-            )
-            if resolved is None or not self._source_has_resource_kind(
-                resolved,
-                "objects",
-                rejected_path=resource.source_path,
-                owner_source_path=resource.owner_source_path or self.gm_project_path,
-                resource=resource.name,
-                field=resource.manifest_field or "object.yy",
-            ):
-                self._report_unavailable_declared_object(
-                    resource,
-                    reason="its manifest source path is unavailable",
-                )
-                skipped_names.append(resource.name)
-                continue
-            if not os.path.isfile(resolved.filesystem_path):
-                self._report_unavailable_declared_object(
-                    resource,
-                    reason=f"metadata is missing at {resolved.source_path!r}",
-                )
+            resolved, reason = self._resolve_declared_metadata("object", resource)
+            if resolved is None:
+                self._report_unavailable_resource("object", resource, reason=reason)
                 skipped_names.append(resource.name)
                 continue
 
@@ -541,58 +441,6 @@ class ObjectConverter(BaseConverter):
             available_subfolders=available_subfolders,
             skipped_names=tuple(skipped_names),
         )
-
-    def _report_unavailable_declared_object(
-        self,
-        resource: _DeclaredObjectResource,
-        *,
-        reason: str,
-    ) -> None:
-        message = (
-            "Warning: Skipping manifest-declared GameMaker object "
-            f"{resource.name!r} because {reason}."
-        )
-        if self.diagnostics is not None:
-            self.diagnostics.add(
-                "warning",
-                "GM2GD-OBJECT-SOURCE-UNAVAILABLE",
-                message,
-                source_path=self._diagnostic_source_path(
-                    resource.owner_source_path
-                ),
-                resource=resource.name,
-                resource_type="object",
-                manifest_entry=resource.manifest_field,
-                workaround=(
-                    "Restore the declared GameMaker object .yy metadata inside "
-                    "the project root or remove the stale YYP declaration."
-                ),
-            )
-        self._safe_log(message)
-
-    def _source_has_resource_kind(
-        self,
-        resolved: ResolvedProjectSourcePath,
-        resource_kind: str,
-        *,
-        rejected_path: str,
-        owner_source_path: StrPath,
-        resource: str,
-        field: str,
-    ) -> bool:
-        try:
-            validate_project_resource_source_path(resolved, resource_kind)
-            return True
-        except ProjectSourcePathError as error:
-            self._report_source_path_rejection(
-                rejected_path,
-                error,
-                owner_source_path=owner_source_path,
-                resource=resource,
-                resource_type="object",
-                field=field,
-            )
-            return False
 
     def _get_project_asset_names(self) -> set[str]:
         """Return GameMaker resource names that can collide with unscoped GML identifiers."""
@@ -773,6 +621,7 @@ class ObjectConverter(BaseConverter):
         if resolved is None or not self._source_has_resource_kind(
             resolved,
             "objects",
+            resource_type="object",
             rejected_path=rejected_path,
             owner_source_path=owner_source_path,
             resource=object_name,
@@ -846,6 +695,7 @@ class ObjectConverter(BaseConverter):
         if resolved is None or not self._source_has_resource_kind(
             resolved,
             resource_kind,
+            resource_type="object",
             rejected_path=raw_path,
             owner_source_path=owner_source_path,
             resource=owner_name,
@@ -2477,6 +2327,7 @@ class ObjectConverter(BaseConverter):
                     or not self._source_has_resource_kind(
                         yy_source,
                         "objects",
+                        resource_type="object",
                         rejected_path=os.path.join(
                             object_directory.filesystem_path,
                             name + ".yy",

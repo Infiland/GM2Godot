@@ -45,6 +45,12 @@ from src.conversion.json_values import (
     validate_json_value,
 )
 from src.localization import get_localized
+from tests.converter_test_support import (
+    ProjectBoundaryCase,
+    ProjectDirectoryCase,
+    assert_resource_counts,
+    diagnostics_for,
+)
 from tests.gamemaker_font_reference import (
     SyntheticFont,
     write_font_project,
@@ -126,28 +132,17 @@ def _write_font_yyp(base_dir: str, font_names: list[str]) -> None:
         )
 
 
-class TestFontConverterSystemFont(unittest.TestCase):
+class TestFontConverterSystemFont(ProjectDirectoryCase):
     """Test that fonts not found on system produce SystemFont .tres files."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         _make_font_yy(self.gm_dir, "fnt_test", {
             "fontName": "NonExistentTestFont99999", "size": 16.0,
         })
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def _make_converter(self):
-        return FontConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        return self.make_converter(FontConverter)
 
     def test_creates_tres_file(self):
         converter = self._make_converter()
@@ -156,16 +151,7 @@ class TestFontConverterSystemFont(unittest.TestCase):
         self.assertIsNone(result)
         self.assertTrue(os.path.isfile(expected),
                         f"Expected {expected} to exist after conversion")
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                completed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
 
     def test_failed_font_does_not_hide_safe_sibling_completion(self):
         bad_font_path = _make_font_yy(self.gm_dir, "fnt_bad")
@@ -180,17 +166,7 @@ class TestFontConverterSystemFont(unittest.TestCase):
                 os.path.join(self.godot_dir, "fonts", "fnt_test.tres")
             )
         )
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=2,
-                completed=1,
-                failed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=1, failed=1)
 
     def test_cancellation_leaves_font_for_inherited_finalization(self):
         running = threading.Event()
@@ -236,17 +212,7 @@ class TestFontConverterSystemFont(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "font worker failed"):
                 converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=2,
-                completed=1,
-                failed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=2, completed=1, failed=1)
 
     def test_tres_content(self):
         converter = self._make_converter()
@@ -270,28 +236,17 @@ class TestFontConverterSystemFont(unittest.TestCase):
         self.assertEqual(warnings, [])
 
 
-class TestFontConverterBold(unittest.TestCase):
+class TestFontConverterBold(ProjectDirectoryCase):
     """Test that bold fonts produce font_weight = 700."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         _make_font_yy(self.gm_dir, "fnt_bold", {
             "fontName": "NonExistentTestFont99999", "bold": True,
         })
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_bold_weight(self):
-        converter = FontConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(FontConverter)
         converter.convert_all()
         tres_path = os.path.join(self.godot_dir, "fonts", "fnt_bold.tres")
         with open(tres_path, "r", encoding="utf-8") as f:
@@ -299,13 +254,11 @@ class TestFontConverterBold(unittest.TestCase):
         self.assertIn("font_weight = 700", content)
 
 
-class TestFontConverterTTF(unittest.TestCase):
+class TestFontConverterTTF(ProjectDirectoryCase):
     """Test that fonts with includeTTF=true copy the TTF file."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         yy_path = _make_font_yy(self.gm_dir, "fnt_custom", {
             "fontName": "CustomFont",
             "includeTTF": True,
@@ -315,41 +268,22 @@ class TestFontConverterTTF(unittest.TestCase):
         with open(ttf_path, "wb") as f:
             f.write(b"\x00" * 128)
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_copies_ttf(self):
-        converter = FontConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(FontConverter)
         converter.convert_all()
         expected = os.path.join(self.godot_dir, "fonts", "custom_font.ttf")
         self.assertTrue(os.path.isfile(expected),
                         f"Expected TTF at {expected} after conversion")
 
     def test_no_tres_for_ttf(self):
-        converter = FontConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(FontConverter)
         converter.convert_all()
         tres_path = os.path.join(self.godot_dir, "fonts", "fnt_custom.tres")
         self.assertFalse(os.path.isfile(tres_path),
                          "Should not create .tres when TTF was copied")
 
     def test_bundled_ttf_retains_metadata_copy(self) -> None:
-        converter = FontConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(FontConverter)
         real_copy2 = shutil.copy2
 
         with patch("src.conversion.fonts.shutil.copy2", wraps=real_copy2) as copy2:
@@ -385,13 +319,7 @@ class TestFontConverterTTF(unittest.TestCase):
         with open(destination_project, "wb") as project_file:
             project_file.write(b"original project")
 
-        converter = FontConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(FontConverter)
         converter.convert_all()
 
         with open(destination_project, "rb") as project_file:
@@ -399,30 +327,19 @@ class TestFontConverterTTF(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.godot_dir, "fonts", "fnt_custom.tres")))
 
 
-class TestFontConverterTTFMissing(unittest.TestCase):
+class TestFontConverterTTFMissing(ProjectDirectoryCase):
     """Test fallback to SystemFont when TTF file is missing and font not on system."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         _make_font_yy(self.gm_dir, "fnt_missing_ttf", {
             "fontName": "NonExistentTestFont99999",
             "includeTTF": True,
             "TTFName": "MissingFont.ttf",
         })
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_falls_back_to_system_font(self):
-        converter = FontConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(FontConverter)
         converter.convert_all()
         tres_path = os.path.join(self.godot_dir, "fonts", "fnt_missing_ttf.tres")
         self.assertTrue(os.path.isfile(tres_path),
@@ -436,30 +353,13 @@ class TestFontConverterTTFMissing(unittest.TestCase):
         self.assertEqual(warning_logs, [])
 
 
-class TestFontConverterSourcePathContainment(unittest.TestCase):
-    def setUp(self) -> None:
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.outside_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-        shutil.rmtree(self.outside_dir)
-
+class TestFontConverterSourcePathContainment(ProjectBoundaryCase):
     def _make_converter(
         self,
         diagnostics: DiagnosticCollector | None = None,
     ) -> FontConverter:
-        return FontConverter(
-            self.gm_dir,
-            self.godot_dir,
-            log_callback=self.logs.append,
-            progress_callback=lambda _value: None,
-            conversion_running=lambda: True,
-            max_workers=1,
-            diagnostics=diagnostics,
+        return self.make_converter(
+            FontConverter, log_callback=self.logs.append, max_workers=1, diagnostics=diagnostics,
         )
 
     def _write_font_at(
@@ -500,11 +400,7 @@ class TestFontConverterSourcePathContainment(unittest.TestCase):
     def _rejections(
         diagnostics: DiagnosticCollector,
     ) -> list[ConversionDiagnostic]:
-        return [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
-        ]
+        return diagnostics_for(diagnostics, "GM2GD-SOURCE-PATH-REJECTED")
 
     @patch("src.conversion.fonts._find_system_font", return_value=None)
     def test_uses_exact_declared_nested_font_yy_path(
@@ -657,17 +553,7 @@ class TestFontConverterSourcePathContainment(unittest.TestCase):
         converter.convert_all()
 
         self.assertEqual(converter.find_font_files(), [safe_yy])
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=2,
-                executed=1,
-                completed=1,
-                skipped=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=2, executed=1, completed=1, skipped=1)
         output_path = os.path.join(
             self.godot_dir,
             "fonts",
@@ -675,11 +561,7 @@ class TestFontConverterSourcePathContainment(unittest.TestCase):
         )
         with open(output_path, "r", encoding="utf-8") as output_file:
             self.assertIn("SafeFontFamily", output_file.read())
-        unavailable = [
-            diagnostic
-            for diagnostic in diagnostics.diagnostics()
-            if diagnostic.code == "GM2GD-FONT-SOURCE-UNAVAILABLE"
-        ]
+        unavailable = diagnostics_for(diagnostics, "GM2GD-FONT-SOURCE-UNAVAILABLE")
         self.assertEqual(len(unavailable), 1)
         self.assertEqual(unavailable[0].resource, "fnt_missing")
         self.assertEqual(unavailable[0].source_path, "FontPaths.yyp")
@@ -703,16 +585,7 @@ class TestFontConverterSourcePathContainment(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(
-                requested=1,
-                executed=1,
-                completed=1,
-            ),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
 
     def test_rejected_only_declared_font_is_requested_and_skipped(self) -> None:
         self._write_yyp(
@@ -728,12 +601,7 @@ class TestFontConverterSourcePathContainment(unittest.TestCase):
 
         converter.convert_all()
 
-        self.assertEqual(
-            converter.conversion_step_result(
-                finalize_unfinished_as=None,
-            ).resources,
-            ConversionCounts(requested=1, skipped=1),
-        )
+        assert_resource_counts(self, converter, requested=1, skipped=1)
         self.assertTrue(
             any(
                 diagnostic.code == "GM2GD-SOURCE-PATH-REJECTED"
@@ -1383,78 +1251,42 @@ class TestFontConverterCollisionSafeOutputs(unittest.TestCase):
         )
 
 
-class TestFontConverterMissingFolder(unittest.TestCase):
+class TestFontConverterMissingFolder(ProjectDirectoryCase):
     """No fonts/ directory in GM project should not crash."""
 
-    def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
-
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_missing_fonts_no_crash(self):
-        converter = FontConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(FontConverter)
         converter.convert_all()
         self.assertTrue(len(self.logs) > 0,
                         "Expected at least one log message for missing fonts folder")
 
 
-class TestFontConverterEmptyFolder(unittest.TestCase):
+class TestFontConverterEmptyFolder(ProjectDirectoryCase):
     """Empty fonts/ directory should not crash."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         os.makedirs(os.path.join(self.gm_dir, "fonts"))
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_empty_fonts_no_crash(self):
-        converter = FontConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(FontConverter)
         converter.convert_all()
         self.assertTrue(len(self.logs) > 0,
                         "Expected at least one log message for empty fonts folder")
 
 
-class TestFontConverterSubfolders(unittest.TestCase):
+class TestFontConverterSubfolders(ProjectDirectoryCase):
     """Test that fonts respect GameMaker's folder hierarchy."""
 
     def setUp(self):
-        self.gm_dir = tempfile.mkdtemp()
-        self.godot_dir = tempfile.mkdtemp()
-        self.logs: list[str] = []
+        super().setUp()
         _make_font_yy(self.gm_dir, "fnt_ui", {
             "fontName": "NonExistentTestFont99999",
             "parent": {"name": "UI", "path": "folders/Fonts/UI.yy"},
         })
 
-    def tearDown(self):
-        shutil.rmtree(self.gm_dir)
-        shutil.rmtree(self.godot_dir)
-
     def test_font_in_subfolder(self):
-        converter = FontConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(FontConverter)
         converter.convert_all()
 
         expected = os.path.join(self.godot_dir, "fonts", "ui", "fnt_ui.tres")
@@ -1467,12 +1299,7 @@ class TestFontConverterSubfolders(unittest.TestCase):
             "fontName": "NonExistentTestFont99999",
             "parent": {"name": "Fonts", "path": "folders/Fonts.yy"},
         })
-        converter = FontConverter(
-            self.gm_dir, self.godot_dir,
-            log_callback=lambda msg: self.logs.append(msg),
-            progress_callback=lambda v: None,
-            conversion_running=lambda: True,
-        )
+        converter = self.make_converter(FontConverter)
         converter.convert_all()
 
         expected = os.path.join(self.godot_dir, "fonts", "fnt_root.tres")
@@ -1823,10 +1650,7 @@ class TestFontConverterBakedAtlas(unittest.TestCase):
         )
         self.assertFalse(any("must be set at the node/theme level" in log for log in self.logs))
         self.assertEqual(self._diagnostic_codes(), [])
-        self.assertEqual(
-            converter.conversion_step_result(finalize_unfinished_as=None).resources,
-            ConversionCounts(requested=1, executed=1, completed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, completed=1)
 
     def test_registry_publishes_the_converted_bitmap_font(self) -> None:
         write_gamemaker_font(
@@ -1947,10 +1771,7 @@ class TestFontConverterBakedAtlas(unittest.TestCase):
             any(log.startswith("Error: GameMaker font 'fnt_ui' was planned") for log in self.logs),
             self.logs,
         )
-        self.assertEqual(
-            converter.conversion_step_result(finalize_unfinished_as=None).resources,
-            ConversionCounts(requested=1, executed=1, failed=1),
-        )
+        assert_resource_counts(self, converter, requested=1, executed=1, failed=1)
 
     @patch("src.conversion.fonts._find_system_font", return_value=None)
     def test_registry_fallback_plan_keeps_outputs_consistent(self, _find_system_font: Mock) -> None:

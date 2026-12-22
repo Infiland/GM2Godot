@@ -8,9 +8,7 @@ would lose every event.
 from __future__ import annotations
 
 import json
-import tempfile
 import unittest
-from pathlib import Path
 
 from src.conversion.gml_transpiler_parts.constants import BUILTIN_VARIABLE_REGISTRY
 from tests.gamemaker_project_support import (
@@ -20,12 +18,8 @@ from tests.gamemaker_project_support import (
     GameMakerRoom,
     InstanceLayer,
     RoomInstance,
-    add_probe_autoload,
-    convert_gamemaker_project,
-    run_converted_project,
-    write_gamemaker_project,
+    run_project_probe,
 )
-from tests.godot_test_support import find_smoke_godot_binary
 
 _INSTANCE_BUILTINS = sorted(
     name
@@ -142,19 +136,7 @@ func _process(_delta):
 
 class TestInstanceBuiltinVariablesGodot(unittest.TestCase):
     def test_objects_read_and_assign_every_builtin_instance_variable(self) -> None:
-        godot_binary = find_smoke_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
-
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            write_gamemaker_project(root / "gamemaker", _PROJECT)
-            convert_gamemaker_project(root / "gamemaker", root / "godot")
-            add_probe_autoload(root / "godot", _PROBE)
-            result = run_converted_project(godot_binary, root / "godot")
-            output = result.stdout + result.stderr
-
-        self.assertEqual(result.returncode, 0, output)
+        output = run_project_probe(self, _PROJECT, _PROBE)
         self.assertNotIn("Parse Error", output)
         self.assertNotIn("SCRIPT ERROR", output)
         trace_lines = [line for line in output.splitlines() if line.startswith("INSTANCE_BUILTINS_TRACE ")]

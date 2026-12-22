@@ -1,56 +1,18 @@
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from src.conversion.project_enums import collect_project_enum_values
-
-
-def _write_project_resources(
-    project_dir: Path,
-    resources: list[tuple[str, str]],
-) -> None:
-    entries: list[dict[str, object]] = []
-    resource_types = {
-        "objects": "GMObject",
-        "rooms": "GMRoom",
-        "scripts": "GMScript",
-    }
-    for kind, name in resources:
-        relative_path = f"{kind}/{name}/{name}.yy"
-        entries.append({"id": {"name": name, "path": relative_path}})
-        yy_data: dict[str, object] = {
-            "%Name": name,
-            "name": name,
-            "resourceType": resource_types[kind],
-        }
-        if kind == "objects":
-            yy_data["eventList"] = [{"eventType": 0, "eventNum": 0}]
-        elif kind == "rooms":
-            yy_data["creationCodeFile"] = "RoomCreationCode.gml"
-            yy_data["layers"] = []
-        yy_path = project_dir / relative_path
-        yy_path.parent.mkdir(parents=True, exist_ok=True)
-        yy_path.write_text(json.dumps(yy_data), encoding="utf-8")
-    (project_dir / "Project.yyp").write_text(
-        json.dumps(
-            {
-                "resources": entries,
-                "RoomOrderNodes": [],
-                "resourceType": "GMProject",
-            }
-        ),
-        encoding="utf-8",
-    )
+from tests.gamemaker_project_support import write_project_resources
 
 
 class TestProjectEnums(unittest.TestCase):
     def test_collects_nested_global_enums_and_project_macros(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             project_dir = Path(temp_dir)
-            _write_project_resources(
+            write_project_resources(
                 project_dir,
                 [("scripts", "Config"), ("objects", "obj_enum")],
             )
@@ -83,7 +45,7 @@ class TestProjectEnums(unittest.TestCase):
     def test_wraps_hex_values_of_two_to_the_63_or_more_to_signed_int64(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             project_dir = Path(temp_dir)
-            _write_project_resources(project_dir, [("scripts", "Masks")])
+            write_project_resources(project_dir, [("scripts", "Masks")])
             source_path = project_dir / "scripts" / "Masks" / "Masks.gml"
             source_path.parent.mkdir(parents=True, exist_ok=True)
             source_path.write_text(
@@ -99,7 +61,7 @@ class TestProjectEnums(unittest.TestCase):
     def test_folds_div_and_mod_with_gml_integer_semantics(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             project_dir = Path(temp_dir)
-            _write_project_resources(project_dir, [("scripts", "Folds")])
+            write_project_resources(project_dir, [("scripts", "Folds")])
             source_path = project_dir / "scripts" / "Folds" / "Folds.gml"
             source_path.parent.mkdir(parents=True, exist_ok=True)
             source_path.write_text(
@@ -127,7 +89,7 @@ class TestProjectEnums(unittest.TestCase):
     def test_ignores_enum_text_in_comments_and_strings(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             project_dir = Path(temp_dir)
-            _write_project_resources(project_dir, [("scripts", "Example")])
+            write_project_resources(project_dir, [("scripts", "Example")])
             source_path = project_dir / "scripts" / "Example" / "Example.gml"
             source_path.parent.mkdir(parents=True, exist_ok=True)
             source_path.write_text(
@@ -144,7 +106,7 @@ class TestProjectEnums(unittest.TestCase):
     def test_ignores_orphan_enums_and_keeps_yyp_declaration_order(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             project_dir = Path(temp_dir)
-            _write_project_resources(
+            write_project_resources(
                 project_dir,
                 [
                     ("scripts", "ZReferencedFirst"),

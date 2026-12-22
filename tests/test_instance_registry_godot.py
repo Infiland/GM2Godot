@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import os
-import subprocess
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 
@@ -14,28 +11,13 @@ from src.conversion.asset_registry import (
 from src.conversion.gml_runtime import write_gml_runtime
 from src.conversion.script_generator import ObjectRuntimeConfig, generate_script_content
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
+    checked_smoke_script,
+    require_smoke_godot,
+    run_logged_scene,
+    smoke_scene_text,
     write_fixture_text as _write_text,
+    write_object_scene,
 )
-
-
-def _object_scene(name: str) -> str:
-    return textwrap.dedent(
-        f"""\
-        [gd_scene load_steps=2 format=3]
-
-        [ext_resource type="Script" path="res://objects/{name}/{name}.gd" id="1"]
-
-        [node name="{name}" type="Node2D"]
-        script = ExtResource("1")
-        """
-    )
-
-
-def _write_object(project_dir: Path, name: str, script: str) -> None:
-    object_dir = project_dir / "objects" / name
-    _write_text(object_dir / f"{name}.gd", script)
-    _write_text(object_dir / f"{name}.tscn", _object_scene(name))
 
 
 def _write_registry(project_dir: Path) -> None:
@@ -65,19 +47,9 @@ def _write_registry(project_dir: Path) -> None:
 
 
 def _write_smoke_scene(project_dir: Path) -> None:
-    smoke_script = textwrap.dedent(
+    smoke_script = checked_smoke_script(
+        "Node2D",
         """\
-        extends Node2D
-
-        const GMRuntime = preload("res://gm2godot/gml_runtime.gd")
-
-        func _check(condition, message):
-        \tif not condition:
-        \t\tpush_error(str(message))
-        \t\tget_tree().quit(1)
-        \t\treturn false
-        \treturn true
-
         func _ready():
         \tvar layer = Node2D.new()
         \tlayer.name = "Instances"
@@ -200,25 +172,14 @@ def _write_smoke_scene(project_dir: Path) -> None:
         \tget_tree().quit(0)
         """
     )
-    smoke_scene = textwrap.dedent(
-        """\
-        [gd_scene load_steps=2 format=3]
-
-        [ext_resource type="Script" path="res://smoke.gd" id="1"]
-
-        [node name="Smoke" type="Node2D"]
-        script = ExtResource("1")
-        """
-    )
+    smoke_scene = smoke_scene_text("Node2D", script_id="1")
     _write_text(project_dir / "smoke.gd", smoke_script)
     _write_text(project_dir / "smoke.tscn", smoke_scene)
 
 
 class TestInstanceRegistryGodotSmoke(unittest.TestCase):
     def test_generated_instance_registry_smoke_scene(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         with tempfile.TemporaryDirectory() as tmpdir:
             project_dir = Path(tmpdir)
@@ -228,7 +189,7 @@ class TestInstanceRegistryGodotSmoke(unittest.TestCase):
             )
             write_gml_runtime(str(project_dir))
             _write_registry(project_dir)
-            _write_object(
+            write_object_scene(
                 project_dir,
                 "o_parent",
                 generate_script_content(
@@ -237,7 +198,7 @@ class TestInstanceRegistryGodotSmoke(unittest.TestCase):
                     object_runtime=ObjectRuntimeConfig(object_name="o_parent"),
                 ),
             )
-            _write_object(
+            write_object_scene(
                 project_dir,
                 "o_enemy",
                 generate_script_content(
@@ -252,27 +213,7 @@ class TestInstanceRegistryGodotSmoke(unittest.TestCase):
             )
             _write_smoke_scene(project_dir)
 
-            godot_env = dict(os.environ)
-            godot_env["HOME"] = str(project_dir)
-            result = subprocess.run(
-                [
-                    godot_binary,
-                    "--headless",
-                    "--log-file",
-                    str(project_dir / "godot.log"),
-                    "--path",
-                    str(project_dir),
-                    "--scene",
-                    "res://smoke.tscn",
-                    "--quit-after",
-                    "10",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-                env=godot_env,
-            )
+            result = run_logged_scene(godot_binary, project_dir)
             output = result.stdout + result.stderr
 
         self.assertEqual(result.returncode, 0, output)

@@ -2,11 +2,13 @@
 
 from dataclasses import dataclass, field
 
-from src.conversion.json_values import JsonObject, JsonValue
-
-
-def _empty_raw_data() -> JsonObject:
-    return {}
+from src.conversion.json_values import (
+    JsonObject,
+    JsonValue,
+    coerce_json_float as _sprite_float,
+    coerce_json_int as _sprite_int,
+    empty_json_object,
+)
 
 
 @dataclass(frozen=True)
@@ -14,7 +16,7 @@ class GameMakerSpriteMetadata:
     width: int = 0
     height: int = 0
     origin: int = 0
-    raw_data: JsonObject = field(default_factory=_empty_raw_data)
+    raw_data: JsonObject = field(default_factory=empty_json_object)
     source_context: str = field(default="", compare=False, repr=False)
 
 
@@ -48,23 +50,6 @@ class SpriteCollisionFields:
     origin: int
     xorigin: int
     yorigin: int
-
-
-def _sprite_int(value: JsonValue) -> int:
-    if isinstance(value, (str, int, float)):
-        return int(value)
-    raise TypeError(
-        "int() argument must be a string, a bytes-like object or a real number, "
-        f"not '{type(value).__name__}'"
-    )
-
-
-def _sprite_float(value: JsonValue) -> float:
-    if isinstance(value, (str, int, float)):
-        return float(value)
-    raise TypeError(
-        f"float() argument must be a string or a real number, not '{type(value).__name__}'"
-    )
 
 
 def parse_sprite_collision_fields(data: JsonObject) -> SpriteCollisionFields:

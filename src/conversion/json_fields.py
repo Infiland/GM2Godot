@@ -1,5 +1,6 @@
 """Strict JSON field access with distinct missing, null and wrong-kind states."""
 
+from dataclasses import dataclass
 from enum import Enum
 from typing import Final, Literal, NoReturn
 
@@ -39,6 +40,31 @@ class JsonFieldError(ValueError):
 
 def field_value(data: JsonObject, key: str) -> JsonValue | JsonMissing:
     return data.get(key, MISSING)
+
+
+@dataclass(frozen=True)
+class CapturedJsonField:
+    """Keep absence separate from explicit null until a consumer needs the value."""
+
+    present: bool = False
+    value: JsonValue = None
+
+    @property
+    def state(self) -> JsonValue | JsonMissing:
+        return self.value if self.present else MISSING
+
+    def required(self, key: str) -> JsonValue:
+        if not self.present:
+            raise KeyError(key)
+        return self.value
+
+    def value_or(self, default: JsonValue) -> JsonValue:
+        return self.value if self.present else default
+
+
+def capture_field(data: JsonObject, key: str) -> CapturedJsonField:
+    value = field_value(data, key)
+    return CapturedJsonField() if isinstance(value, JsonMissing) else CapturedJsonField(True, value)
 
 
 def _field_state(value: JsonValue | JsonMissing) -> JsonFieldState:

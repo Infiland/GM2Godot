@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -8,17 +7,16 @@ from pathlib import Path
 
 from src.conversion.gml_runtime import write_gml_runtime
 from tests.godot_test_support import (
-    find_smoke_godot_binary as _find_godot_binary,
-    run_headless_scene,
+    require_smoke_godot,
+    run_smoke_scene,
+    smoke_scene_text,
     write_fixture_text as _write_text,
 )
 
 
 class TestEventSchedulerGodotSmoke(unittest.TestCase):
     def test_scheduler_phase_order_alarms_and_mutation_queue(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         event_instance_script = textwrap.dedent(
             """\
@@ -163,16 +161,7 @@ class TestEventSchedulerGodotSmoke(unittest.TestCase):
             """
         )
 
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node")
 
         with tempfile.TemporaryDirectory() as godot_tmp:
             project_dir = Path(godot_tmp)
@@ -182,19 +171,13 @@ class TestEventSchedulerGodotSmoke(unittest.TestCase):
             _write_text(project_dir / "smoke.gd", smoke_script)
             _write_text(project_dir / "smoke.tscn", smoke_scene)
 
-            try:
-                result = run_headless_scene(godot_binary, project_dir, 'smoke.tscn', timeout=30)
-            except subprocess.TimeoutExpired as exc:
-                output = exc.output.decode("utf-8", errors="replace") if isinstance(exc.output, bytes) else str(exc.output or "")
-                self.fail("Godot event-scheduler smoke timed out\n" + output)
+            result = run_smoke_scene(self, godot_binary, project_dir, "event-scheduler")
 
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("EVENT_SCHEDULER_SMOKE_OK", result.stdout)
 
     def test_step_instance_list_motion_skip_and_bounded_traces(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         listed_instance_script = textwrap.dedent(
             """\
@@ -430,16 +413,7 @@ class TestEventSchedulerGodotSmoke(unittest.TestCase):
             """
         )
 
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node")
 
         with tempfile.TemporaryDirectory() as godot_tmp:
             project_dir = Path(godot_tmp)
@@ -451,20 +425,14 @@ class TestEventSchedulerGodotSmoke(unittest.TestCase):
             _write_text(project_dir / "smoke.gd", smoke_script)
             _write_text(project_dir / "smoke.tscn", smoke_scene)
 
-            try:
-                result = run_headless_scene(godot_binary, project_dir, 'smoke.tscn', timeout=60)
-            except subprocess.TimeoutExpired as exc:
-                output = exc.output.decode("utf-8", errors="replace") if isinstance(exc.output, bytes) else str(exc.output or "")
-                self.fail("Godot step instance list smoke timed out\n" + output)
+            result = run_smoke_scene(self, godot_binary, project_dir, "step instance list", timeout=60)
 
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("EVENT_SCHEDULER_LIST_SMOKE_OK", result.stdout)
         self.assertNotIn("SCRIPT ERROR", result.stdout)
 
     def test_animation_end_wraps_in_list_order(self) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
+        godot_binary = require_smoke_godot()
 
         # Four sub-images without a sprite asset: image_index advances by
         # image_speed per step and wraps at 4.
@@ -570,16 +538,7 @@ class TestEventSchedulerGodotSmoke(unittest.TestCase):
             """
         )
 
-        smoke_scene = textwrap.dedent(
-            """\
-            [gd_scene load_steps=2 format=3]
-
-            [ext_resource type="Script" path="res://smoke.gd" id="smoke_script"]
-
-            [node name="Smoke" type="Node"]
-            script = ExtResource("smoke_script")
-            """
-        )
+        smoke_scene = smoke_scene_text("Node")
 
         with tempfile.TemporaryDirectory() as godot_tmp:
             project_dir = Path(godot_tmp)
@@ -589,11 +548,7 @@ class TestEventSchedulerGodotSmoke(unittest.TestCase):
             _write_text(project_dir / "smoke.gd", smoke_script)
             _write_text(project_dir / "smoke.tscn", smoke_scene)
 
-            try:
-                result = run_headless_scene(godot_binary, project_dir, 'smoke.tscn', timeout=60)
-            except subprocess.TimeoutExpired as exc:
-                output = exc.output.decode("utf-8", errors="replace") if isinstance(exc.output, bytes) else str(exc.output or "")
-                self.fail("Godot animation end smoke timed out\n" + output)
+            result = run_smoke_scene(self, godot_binary, project_dir, "animation end", timeout=60)
 
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("ANIMATION_END_ORDER_OK", result.stdout)

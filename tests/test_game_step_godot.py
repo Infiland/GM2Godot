@@ -6,7 +6,6 @@ the way a converted game runs them.
 """
 from __future__ import annotations
 
-import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -32,7 +31,8 @@ from src.conversion.script_generator import (
 )
 from tests.godot_test_support import (
     find_smoke_godot_binary as _find_godot_binary,
-    run_headless_scene,
+    require_smoke_godot,
+    run_smoke_scene,
     write_fixture_text as _write_text,
 )
 
@@ -69,14 +69,8 @@ def _project_file(name: str, main_scene: str) -> str:
 
 class TestGameStepGodotSmoke(unittest.TestCase):
     def _run_project(self, project_dir: Path, scene: str, marker: str) -> None:
-        godot_binary = _find_godot_binary()
-        if godot_binary is None:
-            self.skipTest("Godot binary not available")
-        try:
-            result = run_headless_scene(godot_binary, project_dir, scene, timeout=60)
-        except subprocess.TimeoutExpired as exc:
-            output = exc.output.decode("utf-8", errors="replace") if isinstance(exc.output, bytes) else str(exc.output or "")
-            self.fail("Godot game-step smoke timed out\n" + output)
+        godot_binary = require_smoke_godot()
+        result = run_smoke_scene(self, godot_binary, project_dir, "game-step", scene=scene, timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn(marker, result.stdout)
         self.assertNotIn("SCRIPT ERROR", result.stdout)
